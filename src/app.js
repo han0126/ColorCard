@@ -49,6 +49,12 @@
     bindFileBtn: document.getElementById('bindFileBtn'),
     exportJsonBtn: document.getElementById('exportJsonBtn'),
     importJsonInput: document.getElementById('importJsonInput'),
+    // Mode Switching
+    libraryTopActions: document.getElementById('libraryTopActions'),
+    libraryFilterBar: document.getElementById('libraryFilterBar'),
+    libraryWorkspace: document.getElementById('libraryWorkspace'),
+    plotterWorkspace: document.getElementById('plotterWorkspace'),
+    useInPlotterBtn: document.getElementById('useInPlotterBtn'),
     // Inspector
     inspectorTitle: document.getElementById('inspectorTitle'),
     inspectorSubtitle: document.getElementById('inspectorSubtitle'),
@@ -1452,8 +1458,36 @@
       els.studioModal.classList.add('hidden');
       renderCatalog();
       renderInspector();
+      if (window.DataPlotter) window.DataPlotter.refreshPaletteOptions();
       showToast(`已保存「${name}」到 IndexedDB`);
     });
+
+    // Mode tabs switching
+    document.querySelectorAll('.mode-tab').forEach(btn => {
+      btn.addEventListener('click', () => {
+        switchWorkspaceMode(btn.dataset.mode);
+      });
+    });
+
+    if (els.useInPlotterBtn) {
+      els.useInPlotterBtn.addEventListener('click', () => {
+        switchWorkspaceMode('plotter');
+        if (window.DataPlotter) {
+          window.DataPlotter.setPaletteFromLibrary(state.activeId);
+        }
+      });
+    }
+  }
+
+  function switchWorkspaceMode(mode) {
+    const isPlotter = mode === 'plotter';
+    document.querySelectorAll('.mode-tab').forEach(b => {
+      b.classList.toggle('active', b.dataset.mode === mode);
+    });
+    if (els.libraryTopActions) els.libraryTopActions.classList.toggle('hidden', isPlotter);
+    if (els.libraryFilterBar) els.libraryFilterBar.classList.toggle('hidden', isPlotter);
+    if (els.libraryWorkspace) els.libraryWorkspace.classList.toggle('hidden', isPlotter);
+    if (els.plotterWorkspace) els.plotterWorkspace.classList.toggle('hidden', !isPlotter);
   }
 
   function syncChartTabUI() {
@@ -1481,6 +1515,16 @@
     refreshBackupSnapshot(false);
     renderCatalog();
     renderInspector();
+    if (window.DataPlotter) {
+      window.DataPlotter.init({
+        getPalettes: getAllPalettes,
+        sampleColors,
+        interpolateHex,
+        getContrastText,
+        showToast,
+        copyText
+      });
+    }
   }
 
   init();
