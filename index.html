@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ColorCard · 科研配色速查与方案生成</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- 顶部导航与快速筛选栏 -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-logo" aria-hidden="true">
+          <span style="background:#E64B35"></span>
+          <span style="background:#4DBBD5"></span>
+          <span style="background:#00A087"></span>
+          <span style="background:#3C5488"></span>
+        </div>
+        <div>
+          <h1>ColorCard <span class="brand-sub">科研配色速查</span></h1>
+          <p class="brand-desc">顶刊标准 · 色盲安全检查 · 一键导出 Python / R / MATLAB / TikZ</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <div class="search-box">
+          <svg class="search-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="11" cy="11" r="8"></circle>
+            <path d="m21 21-4.3-4.3"></path>
+          </svg>
+          <input
+            id="searchInput"
+            type="search"
+            placeholder="搜索期刊、场景或色号 (如 Nature、热图、色盲、#E64B35)..."
+            autocomplete="off"
+          />
+        </div>
+        <button id="openQuickMatchBtn" class="btn btn-primary" type="button">
+          <span>⚡ 场景速配</span>
+        </button>
+        <button id="openStudioBtn" class="btn btn-secondary" type="button">
+          <span>🎨 自定义方案</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- 筛选条 -->
+    <div class="filter-bar">
+      <div class="filter-group" role="tablist" aria-label="配色类型">
+        <button class="filter-pill active" data-category="all" type="button">全部方案</button>
+        <button class="filter-pill" data-category="qualitative" type="button">定性分类</button>
+        <button class="filter-pill" data-category="sequential" type="button">连续渐变</button>
+        <button class="filter-pill" data-category="diverging" type="button">发散对比</button>
+        <button class="filter-pill" data-category="diagram" type="button">论文框图</button>
+        <button class="filter-pill" data-category="favorites" type="button">★ 我的收藏 <span id="favCount" class="pill-count">0</span></button>
+      </div>
+
+      <div class="filter-controls">
+        <label class="control-inline" for="colorCountSelect">
+          <span>输出色数:</span>
+          <select id="colorCountSelect">
+            <option value="0">原始完整</option>
+            <option value="3">3 色</option>
+            <option value="4">4 色</option>
+            <option value="5">5 色</option>
+            <option value="6">6 色</option>
+            <option value="7">7 色</option>
+            <option value="8">8 色</option>
+            <option value="10">10 色</option>
+          </select>
+        </label>
+
+        <label class="toggle-chip">
+          <input id="colorblindOnlyCheckbox" type="checkbox" />
+          <span>仅色盲友好</span>
+        </label>
+      </div>
+    </div>
+
+    <!-- 本地数据库与 JSON 备份状态条 -->
+    <div class="storage-bar">
+      <div class="storage-status">
+        <span class="status-dot" id="dbStatusDot"></span>
+        <span id="dbStatusText">IndexedDB 初始化中...</span>
+        <span id="boundFileBadge" class="badge badge-custom hidden"></span>
+      </div>
+      <div class="storage-actions">
+        <label class="toggle-chip toggle-chip-sm" title="当前会话内收藏或增删自定义方案后，关闭或离开页面时自动导出 JSON 备份">
+          <input id="autoSaveCloseCheckbox" type="checkbox" checked />
+          <span>关闭时自动保存 JSON</span>
+        </label>
+        <button id="bindFileBtn" class="btn-xs hidden" type="button" title="绑定本地 JSON 文件后，修改与关闭时将直接覆写该文件，无需反复弹窗下载">🔗 绑定本地文件</button>
+        <button id="exportJsonBtn" class="btn-xs" type="button">⬇ 导出 JSON</button>
+        <label class="btn-xs file-upload-btn" for="importJsonInput">
+          ⬆ 导入 JSON
+          <input id="importJsonInput" type="file" accept=".json,application/json" hidden />
+        </label>
+      </div>
+    </div>
+  </header>
+
+  <!-- 主体双栏工作区 -->
+  <main class="workspace">
+    <!-- 左侧：方案卡片列表 -->
+    <section class="catalog-pane" aria-label="配色方案列表">
+      <div class="catalog-meta">
+        <span id="resultSummary">共加载 0 个科研配色方案</span>
+        <span class="tip-inline">点击任意色块直接复制 HEX · 点击卡片在右侧实时预览图表</span>
+      </div>
+      <div id="paletteGrid" class="palette-grid"></div>
+      <div id="emptyState" class="empty-state hidden">
+        <p class="empty-title">未找到匹配的配色方案</p>
+        <p class="empty-sub">试试清空搜索关键词、取消“仅色盲友好”筛选，或使用自定义方案生成一个。</p>
+        <button id="resetFiltersBtn" class="btn btn-secondary" type="button">重置所有筛选</button>
+      </div>
+    </section>
+
+    <!-- 右侧：实时科研图表预览与导出面板 -->
+    <aside class="inspector-pane" aria-label="实时预览与导出">
+      <div class="inspector-card">
+        <div class="inspector-header">
+          <div>
+            <div class="inspector-badges" id="inspectorBadges"></div>
+            <h2 id="inspectorTitle">选择一个配色方案</h2>
+            <p id="inspectorSubtitle" class="inspector-sub"></p>
+          </div>
+          <div class="inspector-header-actions">
+            <button id="inspectorFavBtn" class="icon-btn" title="收藏此方案" type="button">☆</button>
+            <button id="inspectorEditBtn" class="icon-btn" title="在工坊中微调" type="button">✎</button>
+            <button id="inspectorDeleteBtn" class="icon-btn icon-btn-danger hidden" title="删除此自定义方案" type="button">🗑</button>
+          </div>
+        </div>
+
+        <!-- 当前方案色带与工具栏 -->
+        <div class="active-swatches-bar">
+          <div id="inspectorSwatches" class="inspector-swatches"></div>
+          <div class="swatch-tools">
+            <label class="mini-control">
+              <span>取色数</span>
+              <input id="inspectorCountRange" type="range" min="2" max="12" value="6" />
+              <strong id="inspectorCountVal">6</strong>
+            </label>
+            <div class="swatch-tool-btns">
+              <button id="resetCountBtn" class="btn-xs" type="button" title="恢复方案原始颜色数量">原始</button>
+              <button id="reversePaletteBtn" class="btn-xs" type="button" title="反转颜色顺序">⇄ 反转</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 视觉模拟与背景切换 -->
+        <div class="vision-toolbar">
+          <div class="vision-pills" id="visionModeGroup" role="group" aria-label="色觉与打印模拟">
+            <button class="vision-btn active" data-vision="normal" type="button">正常视觉</button>
+            <button class="vision-btn" data-vision="deuteranopia" type="button">绿色盲</button>
+            <button class="vision-btn" data-vision="protanopia" type="button">红色盲</button>
+            <button class="vision-btn" data-vision="tritanopia" type="button">蓝色盲</button>
+            <button class="vision-btn" data-vision="grayscale" type="button">黑白打印</button>
+          </div>
+          <button id="toggleBgBtn" class="btn-xs" type="button" title="切换白底论文 / 深色PPT背景">☀ 白底</button>
+        </div>
+
+        <!-- 实时 SVG 图表预览 -->
+        <div class="preview-box" id="previewBox">
+          <div class="chart-tabs" id="chartTabs">
+            <button class="chart-tab active" data-chart="bar" type="button">柱状图</button>
+            <button class="chart-tab" data-chart="line" type="button">折线图</button>
+            <button class="chart-tab" data-chart="scatter" type="button">散点图</button>
+            <button class="chart-tab" data-chart="heatmap" type="button">热力图</button>
+            <button class="chart-tab" data-chart="diagram" type="button">机理框图</button>
+          </div>
+          <div id="chartCanvas" class="chart-canvas"></div>
+        </div>
+
+        <!-- 多格式代码导出 -->
+        <div class="export-section">
+          <div class="export-header">
+            <div class="export-tabs" id="exportTabs">
+              <button class="export-tab active" data-format="hex" type="button">HEX</button>
+              <button class="export-tab" data-format="python" type="button">Python</button>
+              <button class="export-tab" data-format="r" type="button">R / ggplot2</button>
+              <button class="export-tab" data-format="matlab" type="button">MATLAB</button>
+              <button class="export-tab" data-format="latex" type="button">TikZ</button>
+              <button class="export-tab" data-format="css" type="button">CSS</button>
+            </div>
+            <button id="copyCodeBtn" class="btn btn-primary btn-sm" type="button">复制代码</button>
+          </div>
+          <pre id="exportCode" class="export-code"></pre>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- 弹窗 1：3 秒场景速配助手 -->
+  <div id="quickMatchModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="quickMatchTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="quickMatchTitle">⚡ 3 秒科研配色速配</h3>
+        <button class="modal-close" data-close="quickMatchModal" type="button">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-row">
+          <label>1. 你要画什么类型的图？</label>
+          <div class="choice-grid" id="qmTypeChoices">
+            <button class="choice-btn active" data-val="qualitative" type="button">
+              <strong>分类对比图</strong>
+              <span>柱状图 / 折线图 / 散点 / 箱线</span>
+            </button>
+            <button class="choice-btn" data-val="sequential" type="button">
+              <strong>连续数值渐变</strong>
+              <span>热图 / 混淆矩阵 / 密度 / 地形</span>
+            </button>
+            <button class="choice-btn" data-val="diverging" type="button">
+              <strong>正负发散对比</strong>
+              <span>相关性矩阵 / Z-score / 差值</span>
+            </button>
+            <button class="choice-btn" data-val="diagram" type="button">
+              <strong>论文框图 / 机制图</strong>
+              <span>模型架构 / 流程图 / 生物通路</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="form-row two-col">
+          <div>
+            <label for="qmCountInput">2. 需要几个颜色？</label>
+            <input id="qmCountInput" type="number" min="2" max="12" value="5" />
+          </div>
+          <div>
+            <label>3. 出版要求</label>
+            <label class="toggle-chip full-width">
+              <input id="qmColorblindCheck" type="checkbox" checked />
+              <span>优先色盲友好 & 黑白打印安全</span>
+            </label>
+          </div>
+        </div>
+
+        <div id="qmResultPreview" class="qm-result-preview"></div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" data-close="quickMatchModal" type="button">取消</button>
+        <button id="qmApplyBtn" class="btn btn-primary" type="button">应用推荐方案并筛选</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 弹窗 2：自定义配色 & 渐变生成工坊 -->
+  <div id="studioModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="studioTitle">
+    <div class="modal-card modal-lg">
+      <div class="modal-header">
+        <h3 id="studioTitle">🎨 自定义配色与渐变生成工坊</h3>
+        <button class="modal-close" data-close="studioModal" type="button">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="studio-section">
+          <div class="studio-section-title">方式 A：OKLab 感知均匀渐变插值（防灰暗中间色，适合热图与发散图）</div>
+          <div class="gradient-controls">
+            <label class="color-picker-wrap">
+              <span>起点色</span>
+              <input id="gradStart" type="color" value="#1D3557" />
+            </label>
+            <label class="color-picker-wrap">
+              <span><input id="gradUseMid" type="checkbox" checked /> 中间色</span>
+              <input id="gradMid" type="color" value="#F1FAEE" />
+            </label>
+            <label class="color-picker-wrap">
+              <span>终点色</span>
+              <input id="gradEnd" type="color" value="#E63946" />
+            </label>
+            <label class="grad-steps-wrap">
+              <span>阶数</span>
+              <input id="gradSteps" type="number" min="3" max="12" value="7" />
+            </label>
+            <button id="generateGradBtn" class="btn btn-secondary" type="button">生成渐变色带</button>
+          </div>
+        </div>
+
+        <div class="studio-section">
+          <div class="studio-section-title">方式 B：从主色一键生成和谐科研组色（Palette Studio 灵感）</div>
+          <div class="gradient-controls">
+            <label class="color-picker-wrap">
+              <span>基准主色</span>
+              <input id="harmonyBase" type="color" value="#1BA68C" />
+            </label>
+            <label class="grad-steps-wrap">
+              <span>模式</span>
+              <select id="harmonyMode">
+                <option value="analogous">类比色 (Analogous)</option>
+                <option value="complementary">互补对比 (Complementary)</option>
+                <option value="triadic">三角平衡 (Triadic)</option>
+                <option value="monochromatic">同色阶梯 (Monochrome)</option>
+              </select>
+            </label>
+            <button id="generateHarmonyBtn" class="btn btn-secondary" type="button">生成和谐配色</button>
+          </div>
+        </div>
+
+        <div class="studio-section">
+          <div class="studio-section-title">
+            <span>方式 C：编辑色块顺序、色值或增删颜色</span>
+            <button id="studioAddColorBtn" class="btn-xs" type="button">+ 添加颜色</button>
+          </div>
+          <div id="studioColorList" class="studio-color-list"></div>
+        </div>
+
+        <div class="studio-meta-row">
+          <label>
+            <span>方案名称</span>
+            <input id="studioNameInput" type="text" value="我的自定义科研配色" maxlength="40" />
+          </label>
+          <label>
+            <span>类别</span>
+            <select id="studioCategorySelect">
+              <option value="qualitative">定性分类</option>
+              <option value="sequential">连续渐变</option>
+              <option value="diverging">发散对比</option>
+              <option value="diagram">论文框图</option>
+            </select>
+          </label>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" data-close="studioModal" type="button">关闭</button>
+        <button id="studioSaveBtn" class="btn btn-primary" type="button">保存并立即预览</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 全局轻提示 -->
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script src="palettes.js"></script>
+  <script src="db.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

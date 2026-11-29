@@ -1,0 +1,33 @@
+# IDE & Editor directories
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.swp
+*.swo
+*.sw?
+*~
+
+# OS generated files
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# User personal JSON backups (exported or bound locally)
+colorcard-backup*.json
+LICENSE
+
+# Logs & temporary files
+logs/
+*.log
+*.tmp
+*.bak
+*.local
+.env
+.env.*
+
+# Optional runtime / tooling caches (Python / Node)
+__pycache__/
+*.pyc
+node_modules/
+dist/
+dist-ssr/
