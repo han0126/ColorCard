@@ -240,14 +240,46 @@
               <option value="box">箱线分布图 (Boxplot)</option>
             </select>
           </label>
-          <label class="plot-field">
-            <span>X 轴对应列</span>
-            <select id="plotXColSelect"></select>
+          <label class="plot-field" id="plotMultiXModeWrap">
+            <span>多 X 列模式</span>
+            <select id="plotMultiXModeSelect">
+              <option value="auto">智能匹配 (线/散点配对，柱/热图拼接)</option>
+              <option value="paired">逐对配对系列 (Xᵢ vs Yᵢ)</option>
+              <option value="concat">合并为 X 轴标签 (X₁ ~ X₂)</option>
+            </select>
           </label>
         </div>
         <div class="plot-field">
-          <span>Y 轴数据列（可多选作为不同系列）</span>
+          <div class="field-label-row">
+            <span>X 轴数据列（可单选或多选）</span>
+            <div class="sample-btns">
+              <button id="plotXResetBtn" class="btn-xs" type="button">仅第1列</button>
+              <button id="plotXAllBtn" class="btn-xs" type="button">全选</button>
+            </div>
+          </div>
+          <div id="plotXColsBox" class="ycols-box"></div>
+        </div>
+        <div class="plot-field">
+          <div class="field-label-row">
+            <span>Y 轴数据列（可单选或多选）</span>
+            <div class="sample-btns">
+              <button id="plotYResetBtn" class="btn-xs" type="button">仅数值列</button>
+              <button id="plotYAllBtn" class="btn-xs" type="button">全选</button>
+            </div>
+          </div>
           <div id="plotYColsBox" class="ycols-box"></div>
+        </div>
+        <div class="plot-field">
+          <div class="field-label-row">
+            <label class="toggle-chip toggle-chip-sm">
+              <input id="plotDualYCheck" type="checkbox" />
+              <span>启用双 Y 轴（分设左 / 右不同刻度）</span>
+            </label>
+          </div>
+          <div id="plotYAxisAssignWrap" class="yaxis-assign-wrap hidden">
+            <span class="yaxis-assign-hint">点击切换各系列所属 Y 轴（左轴 / 右轴）：</span>
+            <div id="plotYAxisAssignBox" class="ycols-box"></div>
+          </div>
         </div>
         <div class="plot-form-grid">
           <label class="plot-field">
@@ -280,6 +312,7 @@
       <div class="plotter-card">
         <div class="plotter-card-header">
           <h3>4. 标题、坐标轴、刻度与数据标签</h3>
+          <button id="plotResetRangesBtn" class="btn-xs" type="button" title="清空 X/Y/右Y 手动范围，恢复自动计算">重置范围</button>
         </div>
         <div class="plot-form-grid">
           <label class="plot-field plot-span-2">
@@ -291,23 +324,23 @@
             <input id="plotXLabelInput" type="text" placeholder="X 轴名称" />
           </label>
           <label class="plot-field">
-            <span>Y 轴标题</span>
+            <span>左 Y 轴标题</span>
             <input id="plotYLabelInput" type="text" placeholder="Y 轴名称" />
           </label>
           <label class="plot-field">
-            <span>X 轴范围 Min (数值轴)</span>
-            <input id="plotXMinInput" type="number" step="any" placeholder="自动" />
+            <span>X 轴范围 Min</span>
+            <input id="plotXMinInput" type="number" step="any" placeholder="自动 (数值或序号1)" />
           </label>
           <label class="plot-field">
-            <span>X 轴范围 Max (数值轴)</span>
-            <input id="plotXMaxInput" type="number" step="any" placeholder="自动" />
+            <span>X 轴范围 Max</span>
+            <input id="plotXMaxInput" type="number" step="any" placeholder="自动 (数值或序号N)" />
           </label>
           <label class="plot-field">
-            <span>Y 轴 / 色阶范围 Min</span>
+            <span>左 Y / 色阶范围 Min</span>
             <input id="plotYMinInput" type="number" step="any" placeholder="自动" />
           </label>
           <label class="plot-field">
-            <span>Y 轴 / 色阶范围 Max</span>
+            <span>左 Y / 色阶范围 Max</span>
             <input id="plotYMaxInput" type="number" step="any" placeholder="自动" />
           </label>
           <label class="plot-field">
@@ -315,9 +348,35 @@
             <input id="plotXTicksInput" type="number" min="2" max="15" value="6" />
           </label>
           <label class="plot-field">
-            <span>Y 轴期望刻度数</span>
+            <span>左 Y 轴期望刻度数</span>
             <input id="plotYTicksInput" type="number" min="2" max="15" value="5" />
           </label>
+        </div>
+
+        <!-- 右 Y 轴独立配置区（仅双 Y 轴开启时显示） -->
+        <div id="plotDualYConfigWrap" class="dual-y-config hidden">
+          <div class="dual-y-title">右 Y 轴 (Secondary Y-Axis) 设置</div>
+          <div class="plot-form-grid">
+            <label class="plot-field">
+              <span>右 Y 轴标题</span>
+              <input id="plotY2LabelInput" type="text" placeholder="右 Y 轴名称" />
+            </label>
+            <label class="plot-field">
+              <span>右 Y 轴期望刻度数</span>
+              <input id="plotY2TicksInput" type="number" min="2" max="15" value="5" />
+            </label>
+            <label class="plot-field">
+              <span>右 Y 轴范围 Min</span>
+              <input id="plotY2MinInput" type="number" step="any" placeholder="自动" />
+            </label>
+            <label class="plot-field">
+              <span>右 Y 轴范围 Max</span>
+              <input id="plotY2MaxInput" type="number" step="any" placeholder="自动" />
+            </label>
+          </div>
+        </div>
+
+        <div class="plot-form-grid">
           <label class="plot-field plot-span-2">
             <span>自定义 X 轴刻度标签 (逗号分隔，留空用原数据)</span>
             <input id="plotXTickLabelsInput" type="text" placeholder="例如: Ctrl, Treat A, Treat B" />

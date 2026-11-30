@@ -92,8 +92,11 @@
     workbook: null,
     sheetIdx: 0,
     chartType: 'bar', // bar | line | scatter | heatmap | box
-    xCol: 0,
+    xCols: [0],
     yCols: [1],
+    multiXMode: 'auto', // auto | paired | concat
+    dualYAxis: false,
+    rightAxisSeries: new Set(),
     groupCol: -1, // -1 = none
     errCol: -1, // -1 = none
     paletteId: 'npg',
@@ -104,12 +107,16 @@
       title: 'Scientific Data Visualization',
       xLabel: 'X Axis',
       yLabel: 'Y Axis',
+      y2Label: 'Right Y Axis',
       xMin: '',
       xMax: '',
       yMin: '',
       yMax: '',
+      y2Min: '',
+      y2Max: '',
       xTickCount: 6,
       yTickCount: 5,
+      y2TickCount: 5,
       xTickLabels: '',
       xTickAngle: 0,
       decimals: 2,
@@ -134,7 +141,11 @@
   function cacheDom() {
     const ids = [
       'plotFileInput', 'plotDropZone', 'plotFileMeta', 'plotSheetRow', 'plotSheetSelect',
-      'plotPreviewTableWrap', 'plotChartType', 'plotXColSelect', 'plotYColsBox',
+      'plotPreviewTableWrap', 'plotChartType', 'plotXColsBox', 'plotYColsBox',
+      'plotMultiXModeWrap', 'plotMultiXModeSelect', 'plotXResetBtn', 'plotXAllBtn',
+      'plotYResetBtn', 'plotYAllBtn', 'plotDualYCheck', 'plotYAxisAssignWrap', 'plotYAxisAssignBox',
+      'plotDualYConfigWrap', 'plotY2LabelInput', 'plotY2TicksInput', 'plotY2MinInput', 'plotY2MaxInput',
+      'plotResetRangesBtn',
       'plotGroupColSelect', 'plotErrColSelect', 'plotPaletteSelect', 'plotAutoPaletteBtn',
       'plotReversePaletteBtn', 'plotPaletteStrip', 'plotTitleInput', 'plotXLabelInput',
       'plotYLabelInput', 'plotXMinInput', 'plotXMaxInput', 'plotYMinInput', 'plotYMaxInput',
@@ -286,19 +297,80 @@
   }
 
   // ==================== Build Normalized Data Model ====================
+  function resolveMultiXMode(xCols) {
+    if (xCols.length <= 1) return 'single';
+    if (pState.multiXMode && pState.multiXMode !== 'auto') return pState.multiXMode;
+    return pState.chartType === 'line' || pState.chartType === 'scatter' ? 'paired' : 'concat';
+  }
+
+  function joinRowXLabels(row, xCols, fallbackIdx) {
+    const parts = xCols.map(c => (row[c] !== '' && row[c] !== undefined ? String(row[c]) : '')).filter(Boolean);
+    if (parts.length === 0) return `Item ${fallbackIdx + 1}`;
+    const sep = xCols.length === 2 && typeof row[xCols[0]] === 'number' && typeof row[xCols[1]] === 'number' ? ' ~ ' : ' / ';
+    return parts.join(sep);
+  }
+
   function buildDataModel() {
     const sheet = getCurrentSheet();
     if (!sheet || !sheet.rows.length) {
       return { empty: true, series: [], categories: [], rowLabels: [], colLabels: [], matrix: [] };
     }
 
-    const xIdx = pState.xCol;
+    const xColsRaw = pState.xCols.filter(c => c >= 0 && c < sheet.headers.length);
+    const validXCols = xColsRaw.length ? xColsRaw : [0];
     const yCols = pState.yCols.filter(c => c >= 0 && c < sheet.headers.length);
     const validYCols = yCols.length ? yCols : [Math.min(1, sheet.headers.length - 1)];
+    const xMode = resolveMultiXMode(validXCols);
+    const finalModel = buildDataModelCore(sheet, validXCols, validYCols, xMode);
+
+    if (!finalModel.empty && Array.isArray(finalModel.series)) {
+      const canDual = ['bar', 'line', 'scatter'].includes(pState.chartType) && finalModel.series.length >= 2;
+      const dualOn = canDual && pState.dualYAxis;
+      finalModel.series.forEach(s => {
+        s.yAxis = dualOn && pState.rightAxisSeries.has(s.name) ? 'right' : 'left';
+      });
+      finalModel.dualYAxis = dualOn && finalModel.series.some(s => s.yAxis === 'right');
+
+      // Support categorical X range slicing (1-based row index) when xIsNumeric is false
+      if (
+        !finalModel.xIsNumeric &&
+        Array.isArray(finalModel.categories) &&
+        pState.chartType !== 'heatmap' &&
+        pState.chartType !== 'box'
+      ) {
+        const st = pState.style;
+        const n = finalModel.categories.length;
+        const startIdx = st.xMin !== '' && Number.isFinite(Number(st.xMin)) ? Math.max(0, Math.floor(Number(st.xMin)) - 1) : 0;
+        const endIdx = st.xMax !== '' && Number.isFinite(Number(st.xMax)) ? Math.min(n, Math.ceil(Number(st.xMax))) : n;
+        if (startIdx > 0 || endIdx < n) {
+          const lo = Math.min(startIdx, Math.max(0, endIdx - 1));
+          const hi = Math.max(lo + 1, endIdx);
+          finalModel.categories = finalModel.categories.slice(lo, hi);
+          if (Array.isArray(finalModel.xValues)) finalModel.xValues = finalModel.xValues.slice(lo, hi);
+          finalModel.series.forEach(s => {
+            if (Array.isArray(s.values)) s.values = s.values.slice(lo, hi);
+            if (Array.isArray(s.errors) && s.errors.length) s.errors = s.errors.slice(lo, hi);
+            if (Array.isArray(s.xValues)) s.xValues = s.xValues.slice(lo, hi);
+          });
+        }
+      }
+    }
+
+    return finalModel;
+  }
+
+  function buildDataModelCore(sheet, validXCols, validYCols, xMode) {
+    const xIdx = validXCols[0];
 
     if (pState.chartType === 'heatmap') {
-      const rowLabels = sheet.rows.map((r, i) => (r[xIdx] !== '' && r[xIdx] !== undefined ? String(r[xIdx]) : `R${i + 1}`));
-      const colCols = validYCols.filter(c => c !== xIdx);
+      const rowLabels = sheet.rows.map((r, i) =>
+        validXCols.length > 1
+          ? joinRowXLabels(r, validXCols, i)
+          : r[xIdx] !== '' && r[xIdx] !== undefined
+          ? String(r[xIdx])
+          : `R${i + 1}`
+      );
+      const colCols = validYCols.filter(c => !validXCols.includes(c));
       const effectiveCols = colCols.length ? colCols : validYCols;
       const colLabels = effectiveCols.map(c => sheet.headers[c]);
       const matrix = sheet.rows.map(r =>
@@ -311,9 +383,9 @@
     }
 
     if (pState.chartType === 'scatter') {
-      const yIdx = validYCols[0];
       const grpIdx = pState.groupCol;
-      if (grpIdx >= 0 && grpIdx < sheet.headers.length) {
+      if (grpIdx >= 0 && grpIdx < sheet.headers.length && validXCols.length === 1 && validYCols.length === 1) {
+        const yIdx = validYCols[0];
         const groups = new Map();
         sheet.rows.forEach(r => {
           const xv = Number(r[xIdx]);
@@ -327,17 +399,27 @@
         return { empty: series.length === 0, xIsNumeric: true, series };
       }
 
-      const series = validYCols.map(yc => {
+      const pairCount = xMode === 'paired' ? Math.max(validXCols.length, validYCols.length) : validYCols.length;
+      const series = [];
+      for (let i = 0; i < pairCount; i++) {
+        const xc = xMode === 'paired' ? validXCols[i % validXCols.length] : xIdx;
+        const yc = validYCols[i % validYCols.length];
         const points = [];
         sheet.rows.forEach((r, idx) => {
-          const xv = typeof r[xIdx] === 'number' ? r[xIdx] : Number.isFinite(Number(r[xIdx])) ? Number(r[xIdx]) : idx + 1;
+          const xv = typeof r[xc] === 'number' ? r[xc] : Number.isFinite(Number(r[xc])) ? Number(r[xc]) : idx + 1;
           const yv = Number(r[yc]);
           if (Number.isFinite(xv) && Number.isFinite(yv)) {
             points.push({ x: xv, y: yv });
           }
         });
-        return { name: sheet.headers[yc], points };
-      });
+        const label =
+          validXCols.length === 1
+            ? sheet.headers[yc]
+            : validYCols.length === 1
+            ? sheet.headers[xc]
+            : `${sheet.headers[xc]} → ${sheet.headers[yc]}`;
+        series.push({ name: label, points });
+      }
       return { empty: series.every(s => s.points.length === 0), xIsNumeric: true, series };
     }
 
@@ -363,7 +445,39 @@
       return { empty: series.every(s => s.values.length === 0), categories: series.map(s => s.name), series };
     }
 
-    // Bar or Line (supports wide multi-Y columns OR long format X + Y + Group)
+    // Bar or Line: Paired Multi-X Mode (each series gets its own X_i & Y_i)
+    if (xMode === 'paired') {
+      const pairCount = Math.max(validXCols.length, validYCols.length);
+      const xIsNumeric = pState.chartType === 'line' && validXCols.every(xc => isColumnNumeric(sheet, xc));
+      const categories = sheet.rows.map((r, i) => joinRowXLabels(r, validXCols, i));
+      const series = [];
+      for (let i = 0; i < pairCount; i++) {
+        const xc = validXCols[i % validXCols.length];
+        const yc = validYCols[i % validYCols.length];
+        const label =
+          validYCols.length === 1
+            ? `${sheet.headers[xc]} → ${sheet.headers[yc]}`
+            : `${sheet.headers[xc]} → ${sheet.headers[yc]}`;
+        const xVals = xIsNumeric
+          ? sheet.rows.map((r, idx) => (typeof r[xc] === 'number' ? r[xc] : Number(r[xc]) || idx + 1))
+          : sheet.rows.map((_, idx) => idx + 1);
+        const yVals = sheet.rows.map(r => {
+          const v = Number(r[yc]);
+          return Number.isFinite(v) ? v : 0;
+        });
+        series.push({ name: label, xValues: xVals, values: yVals, errors: [] });
+      }
+      return {
+        empty: series.length === 0 || sheet.rows.length === 0,
+        xIsNumeric,
+        perSeriesX: true,
+        xValues: series[0] ? series[0].xValues : [],
+        categories,
+        series
+      };
+    }
+
+    // Long format (Single/Concat X + Single Y + Group)
     const grpIdx = pState.groupCol;
     const errIdx = pState.errCol;
     if (grpIdx >= 0 && grpIdx < sheet.headers.length && validYCols.length === 1) {
@@ -371,8 +485,8 @@
       const categories = [];
       const catSet = new Set();
       const groupMap = new Map();
-      sheet.rows.forEach(r => {
-        const cat = String(r[xIdx] ?? '');
+      sheet.rows.forEach((r, i) => {
+        const cat = validXCols.length > 1 ? joinRowXLabels(r, validXCols, i) : String(r[xIdx] ?? '');
         if (!catSet.has(cat)) {
           catSet.add(cat);
           categories.push(cat);
@@ -387,7 +501,10 @@
         });
       });
 
-      const xNumeric = pState.chartType === 'line' && categories.every(c => c !== '' && Number.isFinite(Number(c)));
+      const xNumeric =
+        pState.chartType === 'line' &&
+        validXCols.length === 1 &&
+        categories.every(c => c !== '' && Number.isFinite(Number(c)));
       const series = Array.from(groupMap.entries()).map(([name, catMap]) => ({
         name,
         values: categories.map(c => (catMap.get(c) ? catMap.get(c).y : 0)),
@@ -402,9 +519,15 @@
       };
     }
 
-    // Wide format
-    const rawXs = sheet.rows.map((r, i) => (r[xIdx] !== '' && r[xIdx] !== undefined ? r[xIdx] : `Item ${i + 1}`));
-    const xIsNumeric = pState.chartType === 'line' && isColumnNumeric(sheet, xIdx);
+    // Wide format (1 X or concatenated Multi-X vs multiple Y columns)
+    const rawXs = sheet.rows.map((r, i) =>
+      validXCols.length > 1
+        ? joinRowXLabels(r, validXCols, i)
+        : r[xIdx] !== '' && r[xIdx] !== undefined
+        ? r[xIdx]
+        : `Item ${i + 1}`
+    );
+    const xIsNumeric = pState.chartType === 'line' && validXCols.length === 1 && isColumnNumeric(sheet, xIdx);
     const categories = rawXs.map(v => String(v));
     const xValues = xIsNumeric ? rawXs.map(v => (typeof v === 'number' ? v : Number(v) || 0)) : rawXs.map((_, i) => i + 1);
 
@@ -450,6 +573,7 @@
     if (!els.plotCanvasWrap) return;
     const dataModel = buildDataModel();
     const { palette, colors } = getActivePlotColors(dataModel);
+    renderYAxisAssignBox(dataModel);
 
     // Update palette preview strip
     if (els.plotPaletteStrip) {
@@ -476,20 +600,32 @@
 
     const W = 760;
     const H = 480;
+    const hasDualY = Boolean(dataModel.dualYAxis);
     const hasTopLegend = st.legendPos === 'top' && pState.chartType !== 'heatmap' && pState.chartType !== 'box';
     const hasRightLegend = st.legendPos === 'right' && pState.chartType !== 'heatmap' && pState.chartType !== 'box';
     const rotExtraBottom = st.xTickAngle > 0 ? 22 : 0;
 
     const pad = {
       l: 76,
-      r: pState.chartType === 'heatmap' ? 92 : hasRightLegend ? 136 : 30,
-      t: (st.title ? 44 : 20) + (hasTopLegend ? 26 : 0),
+      r:
+        pState.chartType === 'heatmap'
+          ? 92
+          : hasDualY && hasRightLegend
+          ? 196
+          : hasDualY
+          ? 80
+          : hasRightLegend
+          ? 136
+          : 30,
+      t: (st.title ? 44 : 20) + (hasTopLegend ? 28 : 0),
       b: 58 + rotExtraBottom
     };
     const pw = W - pad.l - pad.r;
     const ph = H - pad.t - pad.b;
+    const clipId = 'plotClip_' + Math.random().toString(36).slice(2, 7);
 
-    let svgBody = `<rect x="0" y="0" width="${W}" height="${H}" fill="${bg}"/>`;
+    let svgBody = `<defs><clipPath id="${clipId}"><rect x="${pad.l}" y="${pad.t}" width="${pw}" height="${ph}"/></clipPath></defs>`;
+    svgBody += `<rect x="0" y="0" width="${W}" height="${H}" fill="${bg}"/>`;
 
     // Title
     if (st.title) {
@@ -499,13 +635,13 @@
     if (pState.chartType === 'heatmap') {
       svgBody += renderHeatmapBody(dataModel, colors, pad, pw, ph, fg, muted, st);
     } else if (pState.chartType === 'scatter') {
-      svgBody += renderScatterBody(dataModel, colors, pad, pw, ph, fg, muted, gridCol, bg, st);
+      svgBody += renderScatterBody(dataModel, colors, pad, pw, ph, fg, muted, gridCol, bg, st, clipId);
     } else if (pState.chartType === 'box') {
-      svgBody += renderBoxBody(dataModel, colors, pad, pw, ph, fg, muted, gridCol, st);
+      svgBody += renderBoxBody(dataModel, colors, pad, pw, ph, fg, muted, gridCol, st, clipId);
     } else if (pState.chartType === 'line') {
-      svgBody += renderLineBody(dataModel, colors, pad, pw, ph, fg, muted, gridCol, bg, st);
+      svgBody += renderLineBody(dataModel, colors, pad, pw, ph, fg, muted, gridCol, bg, st, clipId);
     } else {
-      svgBody += renderBarBody(dataModel, colors, pad, pw, ph, fg, muted, gridCol, st);
+      svgBody += renderBarBody(dataModel, colors, pad, pw, ph, fg, muted, gridCol, st, clipId);
     }
 
     // Axis Labels
@@ -515,10 +651,14 @@
     if (st.yLabel) {
       svgBody += `<text x="20" y="${(pad.t + ph / 2).toFixed(1)}" text-anchor="middle" font-size="${st.axisFontSize}" font-weight="600" fill="${fg}" transform="rotate(-90 20 ${(pad.t + ph / 2).toFixed(1)})">${renderRichText(st.yLabel, st)}</text>`;
     }
+    if (hasDualY && st.y2Label) {
+      const y2x = pad.l + pw + 60;
+      svgBody += `<text x="${y2x}" y="${(pad.t + ph / 2).toFixed(1)}" text-anchor="middle" font-size="${st.axisFontSize}" font-weight="600" fill="${fg}" transform="rotate(-90 ${y2x} ${(pad.t + ph / 2).toFixed(1)})">${renderRichText(st.y2Label, st)}</text>`;
+    }
 
     // Legend
     if (st.legendPos !== 'none' && pState.chartType !== 'heatmap' && pState.chartType !== 'box') {
-      svgBody += renderPlotLegend(dataModel.series, colors, pad, pw, ph, W, fg, bg, st);
+      svgBody += renderPlotLegend(dataModel.series, colors, pad, pw, ph, W, fg, bg, st, hasDualY);
     }
 
     const fontCss = escapeXml(st.fontFamily || "Arial, Helvetica, 'Microsoft YaHei', sans-serif");
@@ -537,36 +677,50 @@
     }
   }
 
-  function resolveYScale(rawMin, rawMax, st, includeZero = false) {
+  function resolveBoundScale(rawMin, rawMax, manualMinStr, manualMaxStr, desiredCount, includeZero = false) {
     let lo = rawMin;
     let hi = rawMax;
     if (includeZero) {
       if (lo > 0) lo = 0;
       if (hi < 0) hi = 0;
     }
-    const manualMin = st.yMin !== '' && Number.isFinite(Number(st.yMin)) ? Number(st.yMin) : null;
-    const manualMax = st.yMax !== '' && Number.isFinite(Number(st.yMax)) ? Number(st.yMax) : null;
-    const tickInfo = niceTicks(manualMin !== null ? manualMin : lo, manualMax !== null ? manualMax : hi, st.yTickCount);
+    const manualMin = manualMinStr !== '' && Number.isFinite(Number(manualMinStr)) ? Number(manualMinStr) : null;
+    const manualMax = manualMaxStr !== '' && Number.isFinite(Number(manualMaxStr)) ? Number(manualMaxStr) : null;
+    let loEff = manualMin !== null ? manualMin : lo;
+    let hiEff = manualMax !== null ? manualMax : hi;
+    if (loEff > hiEff) [loEff, hiEff] = [hiEff, loEff];
+    if (loEff === hiEff) {
+      loEff = loEff === 0 ? -1 : loEff * 0.9;
+      hiEff = hiEff === 0 ? 1 : hiEff * 1.1;
+    }
+
+    const tickInfo = niceTicks(loEff, hiEff, desiredCount);
     const finalMin = manualMin !== null ? manualMin : tickInfo.min;
     const finalMax = manualMax !== null ? manualMax : tickInfo.max;
-    const ticks = tickInfo.ticks.filter(t => t >= finalMin - 1e-9 && t <= finalMax + 1e-9);
+    let ticks = tickInfo.ticks.filter(t => t >= finalMin - 1e-9 && t <= finalMax + 1e-9);
     if (ticks.length < 2) {
-      return niceTicks(finalMin, finalMax, st.yTickCount);
+      const cnt = Math.max(2, Math.min(12, parseInt(desiredCount, 10) || 5));
+      ticks = [];
+      for (let i = 0; i < cnt; i++) {
+        ticks.push(Number((finalMin + ((finalMax - finalMin) * i) / (cnt - 1)).toPrecision(10)));
+      }
     }
     return { min: finalMin, max: finalMax, ticks };
   }
 
-  function resolveXScale(rawMin, rawMax, st) {
-    const manualMin = st.xMin !== '' && Number.isFinite(Number(st.xMin)) ? Number(st.xMin) : null;
-    const manualMax = st.xMax !== '' && Number.isFinite(Number(st.xMax)) ? Number(st.xMax) : null;
-    const tickInfo = niceTicks(manualMin !== null ? manualMin : rawMin, manualMax !== null ? manualMax : rawMax, st.xTickCount);
-    const finalMin = manualMin !== null ? manualMin : tickInfo.min;
-    const finalMax = manualMax !== null ? manualMax : tickInfo.max;
-    const ticks = tickInfo.ticks.filter(t => t >= finalMin - 1e-9 && t <= finalMax + 1e-9);
-    return { min: finalMin, max: finalMax, ticks: ticks.length >= 2 ? ticks : tickInfo.ticks };
+  function resolveYScale(rawMin, rawMax, st, includeZero = false) {
+    return resolveBoundScale(rawMin, rawMax, st.yMin, st.yMax, st.yTickCount, includeZero);
   }
 
-  function drawAxesAndYGrid(yScale, pad, pw, ph, fg, muted, gridCol, st) {
+  function resolveY2Scale(rawMin, rawMax, st, includeZero = false) {
+    return resolveBoundScale(rawMin, rawMax, st.y2Min, st.y2Max, st.y2TickCount, includeZero);
+  }
+
+  function resolveXScale(rawMin, rawMax, st) {
+    return resolveBoundScale(rawMin, rawMax, st.xMin, st.xMax, st.xTickCount, false);
+  }
+
+  function drawAxesAndYGrid(yScale, pad, pw, ph, fg, muted, gridCol, st, yScaleRight = null) {
     let s = '';
     const tickLen = 5;
     const yTickOffset = st.tickDirection === 'in' ? tickLen : -tickLen;
@@ -581,12 +735,26 @@
       s += `<text x="${pad.l - 9}" y="${(y + 3.5).toFixed(1)}" text-anchor="end" font-size="${st.tickFontSize}" fill="${muted}">${fmtTick(tv, st.decimals)}</text>`;
     });
 
+    if (yScaleRight) {
+      const rx = pad.l + pw;
+      const rTickOffset = st.tickDirection === 'in' ? -tickLen : tickLen;
+      yScaleRight.ticks.forEach(tv => {
+        const frac = (tv - yScaleRight.min) / (yScaleRight.max - yScaleRight.min || 1);
+        const y = pad.t + ph - frac * ph;
+        s += `<line x1="${rx}" y1="${y.toFixed(1)}" x2="${(rx + rTickOffset).toFixed(1)}" y2="${y.toFixed(1)}" stroke="${fg}" stroke-width="1.2"/>`;
+        s += `<text x="${rx + 9}" y="${(y + 3.5).toFixed(1)}" text-anchor="start" font-size="${st.tickFontSize}" fill="${muted}">${fmtTick(tv, st.decimals)}</text>`;
+      });
+    }
+
     // Axis spines
     if (st.frameStyle === 'box') {
       s += `<rect x="${pad.l}" y="${pad.t}" width="${pw}" height="${ph}" fill="none" stroke="${fg}" stroke-width="1.4"/>`;
     } else {
       s += `<line x1="${pad.l}" y1="${pad.t}" x2="${pad.l}" y2="${pad.t + ph}" stroke="${fg}" stroke-width="1.4"/>`;
       s += `<line x1="${pad.l}" y1="${pad.t + ph}" x2="${pad.l + pw}" y2="${pad.t + ph}" stroke="${fg}" stroke-width="1.4"/>`;
+      if (yScaleRight) {
+        s += `<line x1="${pad.l + pw}" y1="${pad.t}" x2="${pad.l + pw}" y2="${pad.t + ph}" stroke="${fg}" stroke-width="1.4"/>`;
+      }
     }
     return s;
   }
@@ -595,7 +763,10 @@
     let s = '';
     const custom = st.xTickLabels && st.xTickLabels.trim() ? st.xTickLabels.split(',').map(t => t.trim()) : null;
     const tickLen = st.tickDirection === 'in' ? -5 : 5;
+    const maxLabels = Math.max(10, Math.min(20, parseInt(st.xTickCount, 10) || 12));
+    const step = categories.length > 14 ? Math.ceil(categories.length / maxLabels) : 1;
     categories.forEach((cat, idx) => {
+      if (idx % step !== 0 && idx !== categories.length - 1) return;
       const cx = centers[idx];
       const lbl = custom && custom[idx] !== undefined ? custom[idx] : cat;
       s += `<line x1="${cx.toFixed(1)}" y1="${pad.t + ph}" x2="${cx.toFixed(1)}" y2="${pad.t + ph + tickLen}" stroke="${fg}" stroke-width="1.2"/>`;
@@ -608,70 +779,104 @@
     return s;
   }
 
-  function renderBarBody(dataModel, colors, pad, pw, ph, fg, muted, gridCol, st) {
-    const allVals = [];
-    dataModel.series.forEach(s =>
-      s.values.forEach((v, i) => {
-        const e = s.errors ? s.errors[i] || 0 : 0;
-        allVals.push(v + e, v - e);
-      })
-    );
-    const yScale = resolveYScale(Math.min(...allVals), Math.max(...allVals), st, true);
-    let svg = drawAxesAndYGrid(yScale, pad, pw, ph, fg, muted, gridCol, st);
+  function collectAxisBounds(seriesList, includeErrors = false) {
+    const vals = [];
+    seriesList.forEach(s => {
+      if (s.points) {
+        s.points.forEach(p => vals.push(p.y));
+      } else if (s.values) {
+        s.values.forEach((v, i) => {
+          const e = includeErrors && s.errors ? s.errors[i] || 0 : 0;
+          vals.push(v + e, v - e);
+        });
+      }
+    });
+    if (!vals.length) return [0, 1];
+    return [Math.min(...vals), Math.max(...vals)];
+  }
+
+  function renderBarBody(dataModel, colors, pad, pw, ph, fg, muted, gridCol, st, clipId) {
+    const leftSeries = dataModel.series.filter(s => s.yAxis !== 'right');
+    const rightSeries = dataModel.series.filter(s => s.yAxis === 'right');
+    const [lMin, lMax] = collectAxisBounds(leftSeries.length ? leftSeries : rightSeries, true);
+    const yScale = resolveYScale(lMin, lMax, st, true);
+
+    let yScaleRight = null;
+    if (dataModel.dualYAxis && rightSeries.length) {
+      const [rMin, rMax] = collectAxisBounds(rightSeries, true);
+      yScaleRight = resolveY2Scale(rMin, rMax, st, true);
+    }
+
+    let svg = drawAxesAndYGrid(yScale, pad, pw, ph, fg, muted, gridCol, st, yScaleRight);
 
     const nGroups = dataModel.categories.length;
     const nSeries = dataModel.series.length;
     const groupW = pw / Math.max(1, nGroups);
-    const gap = Math.min(4, Math.max(1.5, groupW * 0.03));
-    const usableW = groupW * 0.76;
-    const barW = Math.max(6, (usableW - gap * (nSeries - 1)) / Math.max(1, nSeries));
-    const zeroY = pad.t + ph - ((0 - yScale.min) / (yScale.max - yScale.min || 1)) * ph;
-    const clampedZeroY = Math.max(pad.t, Math.min(pad.t + ph, zeroY));
+    const gap = nGroups > 40 ? 0.5 : Math.min(4, Math.max(1.5, groupW * 0.03));
+    const usableW = groupW * (nGroups > 40 ? 0.88 : 0.76);
+    const barW = Math.max(0.8, (usableW - gap * (nSeries - 1)) / Math.max(1, nSeries));
 
     const centers = [];
+    let barsSvg = '';
     for (let gi = 0; gi < nGroups; gi++) {
       const gx = pad.l + gi * groupW + (groupW - (barW * nSeries + gap * (nSeries - 1))) / 2;
       centers.push(pad.l + gi * groupW + groupW / 2);
 
       for (let si = 0; si < nSeries; si++) {
-        const val = dataModel.series[si].values[gi] ?? 0;
-        const err = dataModel.series[si].errors ? dataModel.series[si].errors[gi] || 0 : 0;
-        const valY = pad.t + ph - ((val - yScale.min) / (yScale.max - yScale.min || 1)) * ph;
+        const ser = dataModel.series[si];
+        const ys = ser.yAxis === 'right' && yScaleRight ? yScaleRight : yScale;
+        const zeroY = pad.t + ph - ((0 - ys.min) / (ys.max - ys.min || 1)) * ph;
+        const clampedZeroY = Math.max(pad.t, Math.min(pad.t + ph, zeroY));
+
+        const val = ser.values[gi] ?? 0;
+        const err = ser.errors ? ser.errors[gi] || 0 : 0;
+        const valY = pad.t + ph - ((val - ys.min) / (ys.max - ys.min || 1)) * ph;
         const bx = gx + si * (barW + gap);
         const by = Math.min(valY, clampedZeroY);
         const bh = Math.max(1, Math.abs(valY - clampedZeroY));
         const col = colors[si % colors.length];
 
-        svg += `<rect x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="${barW.toFixed(1)}" height="${bh.toFixed(1)}" rx="2" fill="${col}"/>`;
+        barsSvg += `<rect x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="${barW.toFixed(1)}" height="${bh.toFixed(1)}" rx="2" fill="${col}"/>`;
 
         if (err > 0) {
-          const topY = pad.t + ph - ((val + err - yScale.min) / (yScale.max - yScale.min || 1)) * ph;
-          const botY = pad.t + ph - ((val - err - yScale.min) / (yScale.max - yScale.min || 1)) * ph;
+          const topY = pad.t + ph - ((val + err - ys.min) / (ys.max - ys.min || 1)) * ph;
+          const botY = pad.t + ph - ((val - err - ys.min) / (ys.max - ys.min || 1)) * ph;
           const cx = bx + barW / 2;
-          svg += `<line x1="${cx.toFixed(1)}" y1="${topY.toFixed(1)}" x2="${cx.toFixed(1)}" y2="${botY.toFixed(1)}" stroke="${fg}" stroke-width="1.2"/>`;
-          svg += `<line x1="${(cx - 3.5).toFixed(1)}" y1="${topY.toFixed(1)}" x2="${(cx + 3.5).toFixed(1)}" y2="${topY.toFixed(1)}" stroke="${fg}" stroke-width="1.2"/>`;
-          svg += `<line x1="${(cx - 3.5).toFixed(1)}" y1="${botY.toFixed(1)}" x2="${(cx + 3.5).toFixed(1)}" y2="${botY.toFixed(1)}" stroke="${fg}" stroke-width="1.2"/>`;
+          barsSvg += `<line x1="${cx.toFixed(1)}" y1="${topY.toFixed(1)}" x2="${cx.toFixed(1)}" y2="${botY.toFixed(1)}" stroke="${fg}" stroke-width="1.2"/>`;
+          barsSvg += `<line x1="${(cx - 3.5).toFixed(1)}" y1="${topY.toFixed(1)}" x2="${(cx + 3.5).toFixed(1)}" y2="${topY.toFixed(1)}" stroke="${fg}" stroke-width="1.2"/>`;
+          barsSvg += `<line x1="${(cx - 3.5).toFixed(1)}" y1="${botY.toFixed(1)}" x2="${(cx + 3.5).toFixed(1)}" y2="${botY.toFixed(1)}" stroke="${fg}" stroke-width="1.2"/>`;
         }
 
-        if (st.showDataLabels) {
-          const ly = val >= 0 ? by - 5 : by + bh + st.labelFontSize + 2;
-          svg += `<text x="${(bx + barW / 2).toFixed(1)}" y="${ly.toFixed(1)}" text-anchor="middle" font-size="${st.labelFontSize}" font-weight="600" fill="${fg}">${val.toFixed(st.decimals)}</text>`;
+        if (st.showDataLabels && nGroups * nSeries <= 45) {
+          const ly = val >= 0 ? Math.max(pad.t + 10, by - 5) : Math.min(pad.t + ph - 3, by + bh + st.labelFontSize + 2);
+          barsSvg += `<text x="${(bx + barW / 2).toFixed(1)}" y="${ly.toFixed(1)}" text-anchor="middle" font-size="${st.labelFontSize}" font-weight="600" fill="${fg}">${val.toFixed(st.decimals)}</text>`;
         }
       }
     }
 
+    svg += `<g clip-path="url(#${clipId})">${barsSvg}</g>`;
     svg += drawCategoricalXLabels(dataModel.categories, centers, pad, ph, fg, muted, st);
     return svg;
   }
 
-  function renderLineBody(dataModel, colors, pad, pw, ph, fg, muted, gridCol, bg, st) {
-    const allVals = dataModel.series.flatMap(s => s.values);
-    const yScale = resolveYScale(Math.min(...allVals), Math.max(...allVals), st, false);
-    let svg = drawAxesAndYGrid(yScale, pad, pw, ph, fg, muted, gridCol, st);
+  function renderLineBody(dataModel, colors, pad, pw, ph, fg, muted, gridCol, bg, st, clipId) {
+    const leftSeries = dataModel.series.filter(s => s.yAxis !== 'right');
+    const rightSeries = dataModel.series.filter(s => s.yAxis === 'right');
+    const [lMin, lMax] = collectAxisBounds(leftSeries.length ? leftSeries : rightSeries, false);
+    const yScale = resolveYScale(lMin, lMax, st, false);
+
+    let yScaleRight = null;
+    if (dataModel.dualYAxis && rightSeries.length) {
+      const [rMin, rMax] = collectAxisBounds(rightSeries, false);
+      yScaleRight = resolveY2Scale(rMin, rMax, st, false);
+    }
+
+    let svg = drawAxesAndYGrid(yScale, pad, pw, ph, fg, muted, gridCol, st, yScaleRight);
 
     let xScale = null;
     if (dataModel.xIsNumeric) {
-      xScale = resolveXScale(Math.min(...dataModel.xValues), Math.max(...dataModel.xValues), st);
+      const allX = dataModel.series.flatMap(s => s.xValues || dataModel.xValues);
+      xScale = resolveXScale(Math.min(...allX), Math.max(...allX), st);
       const tickLen = st.tickDirection === 'in' ? -5 : 5;
       xScale.ticks.forEach(tx => {
         const fx = (tx - xScale.min) / (xScale.max - xScale.min || 1);
@@ -688,44 +893,62 @@
       svg += drawCategoricalXLabels(dataModel.categories, centers, pad, ph, fg, muted, st);
     }
 
+    let linesSvg = '';
     dataModel.series.forEach((s, si) => {
       const col = colors[si % colors.length];
+      const ys = s.yAxis === 'right' && yScaleRight ? yScaleRight : yScale;
+      const seriesX = s.xValues || dataModel.xValues;
       const pts = s.values.map((yv, i) => {
         const px = dataModel.xIsNumeric
-          ? pad.l + ((dataModel.xValues[i] - xScale.min) / (xScale.max - xScale.min || 1)) * pw
+          ? pad.l + ((seriesX[i] - xScale.min) / (xScale.max - xScale.min || 1)) * pw
           : s.values.length === 1
           ? pad.l + pw / 2
           : pad.l + (i / (s.values.length - 1)) * pw;
-        const py = pad.t + ph - ((yv - yScale.min) / (yScale.max - yScale.min || 1)) * ph;
+        const py = pad.t + ph - ((yv - ys.min) / (ys.max - ys.min || 1)) * ph;
         return [px, py, yv];
       });
 
       const d = pts.map((p, idx) => `${idx === 0 ? 'M' : 'L'}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ');
-      svg += `<path d="${d}" fill="none" stroke="${col}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>`;
+      linesSvg += `<path d="${d}" fill="none" stroke="${col}" stroke-width="${pts.length > 60 ? 1.8 : 2.4}" stroke-linecap="round" stroke-linejoin="round"/>`;
 
+      const showMarkers = pts.length <= 80;
+      const showPointLabels = st.showDataLabels && pts.length <= 50;
       pts.forEach(([px, py, yv]) => {
-        if (si % 3 === 0) {
-          svg += `<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="4.2" fill="${col}" stroke="${bg}" stroke-width="1.4"/>`;
-        } else if (si % 3 === 1) {
-          svg += `<rect x="${(px - 3.8).toFixed(1)}" y="${(py - 3.8).toFixed(1)}" width="7.6" height="7.6" fill="${col}" stroke="${bg}" stroke-width="1.2"/>`;
-        } else {
-          svg += `<polygon points="${px.toFixed(1)},${(py - 4.8).toFixed(1)} ${(px - 4.4).toFixed(1)},${(py + 3.8).toFixed(1)} ${(px + 4.4).toFixed(1)},${(py + 3.8).toFixed(1)}" fill="${col}" stroke="${bg}" stroke-width="1.2"/>`;
+        if (showMarkers) {
+          if (si % 3 === 0) {
+            linesSvg += `<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="4.2" fill="${col}" stroke="${bg}" stroke-width="1.4"/>`;
+          } else if (si % 3 === 1) {
+            linesSvg += `<rect x="${(px - 3.8).toFixed(1)}" y="${(py - 3.8).toFixed(1)}" width="7.6" height="7.6" fill="${col}" stroke="${bg}" stroke-width="1.2"/>`;
+          } else {
+            linesSvg += `<polygon points="${px.toFixed(1)},${(py - 4.8).toFixed(1)} ${(px - 4.4).toFixed(1)},${(py + 3.8).toFixed(1)} ${(px + 4.4).toFixed(1)},${(py + 3.8).toFixed(1)}" fill="${col}" stroke="${bg}" stroke-width="1.2"/>`;
+          }
         }
-        if (st.showDataLabels) {
-          svg += `<text x="${px.toFixed(1)}" y="${(py - 8).toFixed(1)}" text-anchor="middle" font-size="${st.labelFontSize}" font-weight="600" fill="${fg}">${yv.toFixed(st.decimals)}</text>`;
+        if (showPointLabels) {
+          linesSvg += `<text x="${px.toFixed(1)}" y="${(py - 8).toFixed(1)}" text-anchor="middle" font-size="${st.labelFontSize}" font-weight="600" fill="${fg}">${yv.toFixed(st.decimals)}</text>`;
         }
       });
     });
 
+    svg += `<g clip-path="url(#${clipId})">${linesSvg}</g>`;
     return svg;
   }
 
-  function renderScatterBody(dataModel, colors, pad, pw, ph, fg, muted, gridCol, bg, st) {
+  function renderScatterBody(dataModel, colors, pad, pw, ph, fg, muted, gridCol, bg, st, clipId) {
     const allPts = dataModel.series.flatMap(s => s.points);
     const xScale = resolveXScale(Math.min(...allPts.map(p => p.x)), Math.max(...allPts.map(p => p.x)), st);
-    const yScale = resolveYScale(Math.min(...allPts.map(p => p.y)), Math.max(...allPts.map(p => p.y)), st, false);
 
-    let svg = drawAxesAndYGrid(yScale, pad, pw, ph, fg, muted, gridCol, st);
+    const leftSeries = dataModel.series.filter(s => s.yAxis !== 'right');
+    const rightSeries = dataModel.series.filter(s => s.yAxis === 'right');
+    const [lMin, lMax] = collectAxisBounds(leftSeries.length ? leftSeries : rightSeries, false);
+    const yScale = resolveYScale(lMin, lMax, st, false);
+
+    let yScaleRight = null;
+    if (dataModel.dualYAxis && rightSeries.length) {
+      const [rMin, rMax] = collectAxisBounds(rightSeries, false);
+      yScaleRight = resolveY2Scale(rMin, rMax, st, false);
+    }
+
+    let svg = drawAxesAndYGrid(yScale, pad, pw, ph, fg, muted, gridCol, st, yScaleRight);
     const tickLen = st.tickDirection === 'in' ? -5 : 5;
     xScale.ticks.forEach(tx => {
       const fx = (tx - xScale.min) / (xScale.max - xScale.min || 1);
@@ -737,18 +960,21 @@
       svg += `<text x="${x.toFixed(1)}" y="${pad.t + ph + 17}" text-anchor="middle" font-size="${st.tickFontSize}" fill="${muted}">${fmtTick(tx, st.decimals)}</text>`;
     });
 
+    let ptsSvg = '';
     dataModel.series.forEach((s, si) => {
       const col = colors[si % colors.length];
+      const ys = s.yAxis === 'right' && yScaleRight ? yScaleRight : yScale;
       s.points.forEach(pt => {
         const px = pad.l + ((pt.x - xScale.min) / (xScale.max - xScale.min || 1)) * pw;
-        const py = pad.t + ph - ((pt.y - yScale.min) / (yScale.max - yScale.min || 1)) * ph;
-        svg += `<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="5" fill="${col}" fill-opacity="0.86" stroke="${bg}" stroke-width="1.1"/>`;
-        if (st.showDataLabels) {
-          svg += `<text x="${(px + 6).toFixed(1)}" y="${(py - 4).toFixed(1)}" font-size="${st.labelFontSize}" fill="${fg}">(${pt.x.toFixed(st.decimals)},${pt.y.toFixed(st.decimals)})</text>`;
+        const py = pad.t + ph - ((pt.y - ys.min) / (ys.max - ys.min || 1)) * ph;
+        ptsSvg += `<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="5" fill="${col}" fill-opacity="0.86" stroke="${bg}" stroke-width="1.1"/>`;
+        if (st.showDataLabels && allPts.length <= 60) {
+          ptsSvg += `<text x="${(px + 6).toFixed(1)}" y="${(py - 4).toFixed(1)}" font-size="${st.labelFontSize}" fill="${fg}">(${pt.x.toFixed(st.decimals)},${pt.y.toFixed(st.decimals)})</text>`;
         }
       });
     });
 
+    svg += `<g clip-path="url(#${clipId})">${ptsSvg}</g>`;
     return svg;
   }
 
@@ -779,7 +1005,7 @@
         const rx = pad.l + c * cellW;
         const ry = pad.t + r * cellH;
         svg += `<rect x="${rx.toFixed(1)}" y="${ry.toFixed(1)}" width="${(cellW - 1).toFixed(1)}" height="${(cellH - 1).toFixed(1)}" rx="2" fill="${fill}"/>`;
-        if (st.showDataLabels) {
+        if (st.showDataLabels && nRows * nCols <= 144) {
           const txtCol = deps.getContrastText(fill);
           svg += `<text x="${(rx + cellW / 2).toFixed(1)}" y="${(ry + cellH / 2 + st.labelFontSize * 0.35).toFixed(1)}" text-anchor="middle" font-size="${st.labelFontSize}" font-weight="600" fill="${txtCol}">${val.toFixed(st.decimals)}</text>`;
         }
@@ -865,42 +1091,76 @@
     return svg;
   }
 
-  function renderPlotLegend(series, colors, pad, pw, ph, W, fg, bg, st) {
+  function estimateTextWidth(str, fontSize = 11) {
+    let w = 0;
+    for (const ch of String(str || '')) {
+      w += /[\u4e00-\u9fa5\u3000-\u303f\uff00-\uffef]/.test(ch) ? fontSize : fontSize * 0.58;
+    }
+    return w;
+  }
+
+  function renderPlotLegend(series, colors, pad, pw, ph, W, fg, bg, st, hasDualY = false) {
     let svg = '';
+    const getSeriesLabel = (s, maxLen) => {
+      const base = s.name.slice(0, maxLen);
+      return hasDualY ? `${base} [${s.yAxis === 'right' ? '右' : '左'}]` : base;
+    };
+
     if (st.legendPos === 'right') {
-      const lx = pad.l + pw + 18;
+      const lx = pad.l + pw + (hasDualY ? 76 : 18);
       let ly = pad.t + 8;
       series.forEach((s, i) => {
         const col = colors[i % colors.length];
         svg += `<rect x="${lx}" y="${ly}" width="12" height="12" rx="2" fill="${col}"/>`;
-        svg += `<text x="${lx + 18}" y="${ly + 10}" font-size="11" fill="${fg}">${renderRichText(s.name.slice(0, 24), st)}</text>`;
+        svg += `<text x="${lx + 18}" y="${ly + 10}" font-size="11" fill="${fg}">${renderRichText(getSeriesLabel(s, 18), st)}</text>`;
         ly += 22;
       });
     } else if (st.legendPos === 'inside') {
-      const boxW = 128;
+      const labels = series.map(s => getSeriesLabel(s, 20));
+      const boxW = Math.max(128, Math.min(240, Math.max(...labels.map(l => estimateTextWidth(l, 10.5))) + 38));
       const boxH = series.length * 20 + 12;
       const lx = pad.l + pw - boxW - 10;
       const ly = pad.t + 10;
-      svg += `<rect x="${lx}" y="${ly}" width="${boxW}" height="${boxH}" rx="6" fill="${bg}" fill-opacity="0.88" stroke="${fg}" stroke-opacity="0.16"/>`;
+      svg += `<rect x="${lx}" y="${ly}" width="${boxW.toFixed(1)}" height="${boxH}" rx="6" fill="${bg}" fill-opacity="0.88" stroke="${fg}" stroke-opacity="0.16"/>`;
       series.forEach((s, i) => {
         const col = colors[i % colors.length];
         const ry = ly + 10 + i * 20;
-        svg += `<rect x="${lx + 10}" y="${ry}" width="11" height="11" rx="2" fill="${col}"/>`;
-        svg += `<text x="${lx + 26}" y="${ry + 9.5}" font-size="10.5" fill="${fg}">${renderRichText(s.name.slice(0, 22), st)}</text>`;
+        svg += `<rect x="${(lx + 10).toFixed(1)}" y="${ry}" width="11" height="11" rx="2" fill="${col}"/>`;
+        svg += `<text x="${(lx + 26).toFixed(1)}" y="${ry + 9.5}" font-size="10.5" fill="${fg}">${renderRichText(labels[i], st)}</text>`;
       });
     } else {
-      // top
-      const itemW = 112;
-      const maxPerRow = Math.max(1, Math.floor(pw / itemW));
-      const slice = series.slice(0, maxPerRow);
-      const totalW = slice.length * itemW;
-      const startX = pad.l + (pw - totalW) / 2;
-      const y = st.title ? 44 : 14;
-      slice.forEach((s, i) => {
-        const x = startX + i * itemW;
-        const col = colors[i % colors.length];
-        svg += `<rect x="${x.toFixed(1)}" y="${y}" width="12" height="12" rx="2" fill="${col}"/>`;
-        svg += `<text x="${(x + 17).toFixed(1)}" y="${y + 10}" font-size="11" fill="${fg}">${renderRichText(s.name.slice(0, 20), st)}</text>`;
+      // top: measure each label dynamically and pack cleanly into centered rows
+      const items = series.map((s, i) => {
+        const label = getSeriesLabel(s, 20);
+        return {
+          label,
+          color: colors[i % colors.length],
+          width: Math.max(76, estimateTextWidth(label, 11) + 32)
+        };
+      });
+      const rows = [];
+      let curRow = [];
+      let curW = 0;
+      for (const item of items) {
+        if (curRow.length > 0 && curW + item.width > pw) {
+          rows.push({ items: curRow, width: curW });
+          curRow = [];
+          curW = 0;
+        }
+        curRow.push(item);
+        curW += item.width;
+      }
+      if (curRow.length > 0) rows.push({ items: curRow, width: curW });
+
+      const baseY = st.title ? 40 : 12;
+      rows.slice(0, 2).forEach((row, rIdx) => {
+        let x = pad.l + Math.max(0, (pw - row.width) / 2);
+        const y = baseY + rIdx * 17;
+        row.items.forEach(item => {
+          svg += `<rect x="${x.toFixed(1)}" y="${y}" width="12" height="12" rx="2" fill="${item.color}"/>`;
+          svg += `<text x="${(x + 17).toFixed(1)}" y="${y + 10}" font-size="11" fill="${fg}">${renderRichText(item.label, st)}</text>`;
+          x += item.width;
+        });
       });
     }
     return svg;
@@ -956,7 +1216,7 @@
     if (!sheet) return;
 
     if (autoMap) {
-      pState.xCol = 0;
+      pState.xCols = [0];
       const numericCols = [];
       for (let i = 0; i < sheet.headers.length; i++) {
         if (i !== 0 && isColumnNumeric(sheet, i)) numericCols.push(i);
@@ -965,18 +1225,16 @@
       pState.groupCol = -1;
       pState.errCol = -1;
 
-      pState.style.xLabel = sheet.headers[pState.xCol] || 'X Axis';
+      pState.style.xLabel = sheet.headers[pState.xCols[0]] || 'X Axis';
       pState.style.yLabel = pState.yCols.length === 1 ? sheet.headers[pState.yCols[0]] : 'Value';
       els.plotXLabelInput.value = pState.style.xLabel;
       els.plotYLabelInput.value = pState.style.yLabel;
     }
 
-    // X column options
+    // Column options for Group & Error selects
     const colOpts = sheet.headers
       .map((h, i) => `<option value="${i}">${escapeXml(h)} ${isColumnNumeric(sheet, i) ? '(数值)' : '(文本)'}</option>`)
       .join('');
-    els.plotXColSelect.innerHTML = colOpts;
-    els.plotXColSelect.value = String(pState.xCol);
 
     // Group & Error column options
     const optNone = `<option value="-1">无（使用多 Y 列作系列）</option>`;
@@ -985,6 +1243,17 @@
 
     els.plotErrColSelect.innerHTML = `<option value="-1">无误差棒</option>` + colOpts;
     els.plotErrColSelect.value = String(pState.errCol);
+
+    // Multi-X checkboxes
+    if (els.plotXColsBox) {
+      els.plotXColsBox.innerHTML = sheet.headers
+        .map((h, i) => {
+          const checked = pState.xCols.includes(i) ? 'checked' : '';
+          return `<label class="ycol-chip"><input type="checkbox" value="${i}" ${checked}/><span>${escapeXml(h)}</span></label>`;
+        })
+        .join('');
+    }
+    syncMultiXModeVisibility();
 
     // Multi-Y checkboxes
     els.plotYColsBox.innerHTML = sheet.headers
@@ -995,6 +1264,34 @@
       .join('');
 
     renderDataPreviewTable(sheet);
+  }
+
+  function renderYAxisAssignBox(dataModel) {
+    if (!els.plotYAxisAssignWrap || !els.plotYAxisAssignBox) return;
+    const canDual = ['bar', 'line', 'scatter'].includes(pState.chartType) && dataModel.series && dataModel.series.length >= 2;
+    if (els.plotDualYCheck) {
+      els.plotDualYCheck.checked = pState.dualYAxis;
+      els.plotDualYCheck.disabled = !canDual;
+    }
+    if (els.plotDualYConfigWrap) {
+      els.plotDualYConfigWrap.classList.toggle('hidden', !(canDual && pState.dualYAxis));
+    }
+    els.plotYAxisAssignWrap.classList.toggle('hidden', !(canDual && pState.dualYAxis));
+    if (!(canDual && pState.dualYAxis)) return;
+
+    els.plotYAxisAssignBox.innerHTML = dataModel.series
+      .map(s => {
+        const isRight = s.yAxis === 'right';
+        return `<button class="axis-assign-btn ${isRight ? 'is-right' : ''}" data-assign-series="${escapeXml(s.name)}" type="button"><span>${escapeXml(s.name)}</span><span class="axis-pill">${isRight ? '右轴' : '左轴'}</span></button>`;
+      })
+      .join('');
+  }
+
+  function syncMultiXModeVisibility() {
+    if (!els.plotMultiXModeWrap) return;
+    const isMultiX = pState.xCols.length > 1;
+    els.plotMultiXModeWrap.classList.toggle('hidden', !isMultiX);
+    if (els.plotMultiXModeSelect) els.plotMultiXModeSelect.value = pState.multiXMode;
   }
 
   function renderDataPreviewTable(sheet) {
@@ -1025,17 +1322,23 @@
     els.plotChartType.value = pState.chartType;
     populateSheetAndColumns(false);
 
-    pState.xCol = sample.preset.xCol;
+    pState.xCols = [sample.preset.xCol];
     pState.yCols = [...sample.preset.yCols];
+    pState.multiXMode = 'auto';
     pState.groupCol = -1;
     pState.errCol = -1;
     pState.style.title = sample.preset.title;
     pState.style.xLabel = sample.preset.xLabel;
     pState.style.yLabel = sample.preset.yLabel;
+    pState.style.y2Label = 'Right Y Axis';
     pState.style.xMin = '';
     pState.style.xMax = '';
     pState.style.yMin = '';
     pState.style.yMax = '';
+    pState.style.y2Min = '';
+    pState.style.y2Max = '';
+    pState.dualYAxis = false;
+    pState.rightAxisSeries.clear();
     pState.style.showDataLabels = sample.preset.chartType === 'heatmap';
 
     syncControlsFromState();
@@ -1052,12 +1355,16 @@
     els.plotTitleInput.value = st.title;
     els.plotXLabelInput.value = st.xLabel;
     els.plotYLabelInput.value = st.yLabel;
+    if (els.plotY2LabelInput) els.plotY2LabelInput.value = st.y2Label;
     els.plotXMinInput.value = st.xMin;
     els.plotXMaxInput.value = st.xMax;
     els.plotYMinInput.value = st.yMin;
     els.plotYMaxInput.value = st.yMax;
+    if (els.plotY2MinInput) els.plotY2MinInput.value = st.y2Min;
+    if (els.plotY2MaxInput) els.plotY2MaxInput.value = st.y2Max;
     els.plotXTicksInput.value = String(st.xTickCount);
     els.plotYTicksInput.value = String(st.yTickCount);
+    if (els.plotY2TicksInput) els.plotY2TicksInput.value = String(st.y2TickCount);
     els.plotXTickLabelsInput.value = st.xTickLabels;
     els.plotXTickAngleSelect.value = String(st.xTickAngle);
     els.plotTickDirSelect.value = st.tickDirection;
@@ -1138,13 +1445,47 @@
       renderPlot();
     });
 
-    els.plotXColSelect.addEventListener('change', e => {
-      pState.xCol = parseInt(e.target.value, 10) || 0;
+    els.plotMultiXModeSelect.addEventListener('change', e => {
+      pState.multiXMode = e.target.value;
+      renderPlot();
+    });
+
+    els.plotXColsBox.addEventListener('change', () => {
+      const checked = Array.from(els.plotXColsBox.querySelectorAll('input:checked')).map(cb => parseInt(cb.value, 10));
+      if (checked.length === 0) {
+        deps.showToast('请至少保留 1 个 X 轴数据列');
+        const first = els.plotXColsBox.querySelector('input');
+        if (first) first.checked = true;
+        return;
+      }
+      pState.xCols = checked;
+      syncMultiXModeVisibility();
       const sheet = getCurrentSheet();
       if (sheet) {
-        pState.style.xLabel = sheet.headers[pState.xCol] || 'X Axis';
+        pState.style.xLabel = checked.map(c => sheet.headers[c]).join(' / ');
         els.plotXLabelInput.value = pState.style.xLabel;
       }
+      renderPlot();
+    });
+
+    els.plotXResetBtn.addEventListener('click', () => {
+      pState.xCols = [0];
+      populateSheetAndColumns(false);
+      const sheet = getCurrentSheet();
+      if (sheet) {
+        pState.style.xLabel = sheet.headers[0] || 'X Axis';
+        els.plotXLabelInput.value = pState.style.xLabel;
+      }
+      renderPlot();
+    });
+
+    els.plotXAllBtn.addEventListener('click', () => {
+      const sheet = getCurrentSheet();
+      if (!sheet) return;
+      pState.xCols = sheet.headers.map((_, i) => i);
+      populateSheetAndColumns(false);
+      pState.style.xLabel = sheet.headers.join(' / ');
+      els.plotXLabelInput.value = pState.style.xLabel;
       renderPlot();
     });
 
@@ -1158,12 +1499,94 @@
       }
       pState.yCols = checked;
       const sheet = getCurrentSheet();
-      if (sheet && checked.length === 1) {
-        pState.style.yLabel = sheet.headers[checked[0]] || 'Y Axis';
+      if (sheet) {
+        pState.style.yLabel = checked.length === 1 ? sheet.headers[checked[0]] : 'Value';
         els.plotYLabelInput.value = pState.style.yLabel;
       }
       renderPlot();
     });
+
+    els.plotYResetBtn.addEventListener('click', () => {
+      const sheet = getCurrentSheet();
+      if (!sheet) return;
+      const numericCols = [];
+      for (let i = 0; i < sheet.headers.length; i++) {
+        if (!pState.xCols.includes(i) && isColumnNumeric(sheet, i)) numericCols.push(i);
+      }
+      pState.yCols = numericCols.length ? numericCols : [Math.min(1, sheet.headers.length - 1)];
+      populateSheetAndColumns(false);
+      pState.style.yLabel = pState.yCols.length === 1 ? sheet.headers[pState.yCols[0]] : 'Value';
+      els.plotYLabelInput.value = pState.style.yLabel;
+      renderPlot();
+    });
+
+    els.plotYAllBtn.addEventListener('click', () => {
+      const sheet = getCurrentSheet();
+      if (!sheet) return;
+      pState.yCols = sheet.headers.map((_, i) => i);
+      populateSheetAndColumns(false);
+      pState.style.yLabel = 'Value';
+      els.plotYLabelInput.value = pState.style.yLabel;
+      renderPlot();
+    });
+
+    if (els.plotDualYCheck) {
+      els.plotDualYCheck.addEventListener('change', e => {
+        pState.dualYAxis = e.target.checked;
+        if (pState.dualYAxis) {
+          const dm = buildDataModel();
+          const hasAnyRight = dm.series.some(s => pState.rightAxisSeries.has(s.name));
+          if (!hasAnyRight && dm.series.length >= 2) {
+            dm.series.slice(1).forEach(s => pState.rightAxisSeries.add(s.name));
+            const rightNames = dm.series.slice(1).map(s => s.name);
+            pState.style.yLabel = dm.series[0].name;
+            pState.style.y2Label = rightNames.length === 1 ? rightNames[0] : 'Right Y Axis';
+            els.plotYLabelInput.value = pState.style.yLabel;
+            if (els.plotY2LabelInput) els.plotY2LabelInput.value = pState.style.y2Label;
+          }
+        }
+        renderPlot();
+      });
+    }
+
+    if (els.plotYAxisAssignBox) {
+      els.plotYAxisAssignBox.addEventListener('click', e => {
+        const btn = e.target.closest('[data-assign-series]');
+        if (!btn) return;
+        const name = btn.dataset.assignSeries;
+        if (pState.rightAxisSeries.has(name)) {
+          pState.rightAxisSeries.delete(name);
+        } else {
+          pState.rightAxisSeries.add(name);
+        }
+        const dm = buildDataModel();
+        const leftNames = dm.series.filter(s => !pState.rightAxisSeries.has(s.name)).map(s => s.name);
+        const rightNames = dm.series.filter(s => pState.rightAxisSeries.has(s.name)).map(s => s.name);
+        if (leftNames.length === 1) {
+          pState.style.yLabel = leftNames[0];
+          els.plotYLabelInput.value = leftNames[0];
+        }
+        if (rightNames.length === 1) {
+          pState.style.y2Label = rightNames[0];
+          if (els.plotY2LabelInput) els.plotY2LabelInput.value = rightNames[0];
+        }
+        renderPlot();
+      });
+    }
+
+    if (els.plotResetRangesBtn) {
+      els.plotResetRangesBtn.addEventListener('click', () => {
+        pState.style.xMin = '';
+        pState.style.xMax = '';
+        pState.style.yMin = '';
+        pState.style.yMax = '';
+        pState.style.y2Min = '';
+        pState.style.y2Max = '';
+        syncControlsFromState();
+        renderPlot();
+        deps.showToast('已恢复坐标轴自动范围');
+      });
+    }
 
     els.plotGroupColSelect.addEventListener('change', e => {
       pState.groupCol = parseInt(e.target.value, 10);
@@ -1208,12 +1631,16 @@
     bindInput(els.plotTitleInput, 'title');
     bindInput(els.plotXLabelInput, 'xLabel');
     bindInput(els.plotYLabelInput, 'yLabel');
+    if (els.plotY2LabelInput) bindInput(els.plotY2LabelInput, 'y2Label');
     bindInput(els.plotXMinInput, 'xMin');
     bindInput(els.plotXMaxInput, 'xMax');
     bindInput(els.plotYMinInput, 'yMin');
     bindInput(els.plotYMaxInput, 'yMax');
+    if (els.plotY2MinInput) bindInput(els.plotY2MinInput, 'y2Min');
+    if (els.plotY2MaxInput) bindInput(els.plotY2MaxInput, 'y2Max');
     bindInput(els.plotXTicksInput, 'xTickCount', v => parseInt(v, 10) || 5);
     bindInput(els.plotYTicksInput, 'yTickCount', v => parseInt(v, 10) || 5);
+    if (els.plotY2TicksInput) bindInput(els.plotY2TicksInput, 'y2TickCount', v => parseInt(v, 10) || 5);
     bindInput(els.plotXTickLabelsInput, 'xTickLabels');
     bindInput(els.plotTitleSizeInput, 'titleFontSize', v => Math.max(10, Math.min(26, parseInt(v, 10) || 15)));
     bindInput(els.plotAxisSizeInput, 'axisFontSize', v => Math.max(8, Math.min(22, parseInt(v, 10) || 12)));

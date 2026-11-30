@@ -1452,10 +1452,18 @@ html, body {
   min-width: 0;
 }
 
-.plot-field > span {
+.plot-field > span,
+.field-label-row > span {
   font-size: 11.5px;
   font-weight: 600;
   color: var(--text-secondary);
+}
+
+.field-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 .plot-field input:not([type="checkbox"]),
@@ -1543,6 +1551,65 @@ html, body {
 .latex-chip:hover {
   border-color: var(--accent);
   color: var(--accent);
+}
+
+.yaxis-assign-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 4px;
+}
+
+.yaxis-assign-hint {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.axis-assign-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  font-size: 11.5px;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.axis-assign-btn .axis-pill {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.axis-assign-btn.is-right {
+  border-color: #f59e0b;
+}
+
+.axis-assign-btn.is-right .axis-pill {
+  background: #fef3c7;
+  color: #b45309;
+}
+
+.dual-y-config {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dual-y-title {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #b45309;
 }
 
 .plot-palette-strip {

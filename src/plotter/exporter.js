@@ -220,6 +220,11 @@
     lines.push(`fig, ax = plt.subplots(figsize=(7.2, 4.8), dpi=150)`);
     lines.push(``);
 
+    const hasDualY = Boolean(dataModel.dualYAxis) && ['bar', 'line', 'scatter'].includes(chartType);
+    if (hasDualY) {
+      lines.push(`ax2 = ax.twinx()`);
+    }
+
     if (chartType === 'bar') {
       const cats = dataModel.categories.map(pyStr).join(', ');
       lines.push(`categories = [${cats}]`);
@@ -227,6 +232,7 @@
       const n = Math.max(1, dataModel.series.length);
       lines.push(`width = ${Number((0.76 / n).toFixed(3))}`);
       dataModel.series.forEach((s, i) => {
+        const targetAx = hasDualY && s.yAxis === 'right' ? 'ax2' : 'ax';
         const offset = ((i - (n - 1) / 2)).toFixed(3);
         lines.push(`y_${i} = [${fmtNumList(s.values)}]`);
         const hasErr = s.errors && s.errors.some(v => v > 0);
@@ -235,10 +241,10 @@
         }
         const errArg = hasErr ? `, yerr=err_${i}, capsize=3` : '';
         lines.push(
-          `bars_${i} = ax.bar(x + (${offset}) * width, y_${i}, width, label=${pyStr(s.name)}, color=colors[${i} % len(colors)]${errArg})`
+          `bars_${i} = ${targetAx}.bar(x + (${offset}) * width, y_${i}, width, label=${pyStr(s.name)}, color=colors[${i} % len(colors)]${errArg})`
         );
         if (style.showDataLabels) {
-          lines.push(`ax.bar_label(bars_${i}, fmt='%.${style.decimals}f', fontsize=${style.labelFontSize}, padding=2)`);
+          lines.push(`${targetAx}.bar_label(bars_${i}, fmt='%.${style.decimals}f', fontsize=${style.labelFontSize}, padding=2)`);
         }
       });
       lines.push(`ax.set_xticks(x)`);
@@ -249,38 +255,56 @@
         lines.push(`ax.set_xticklabels(categories, rotation=${style.xTickAngle})`);
       }
     } else if (chartType === 'line') {
-      if (dataModel.xIsNumeric) {
-        lines.push(`x = [${fmtNumList(dataModel.xValues)}]`);
-      } else {
-        lines.push(`x_labels = [${dataModel.categories.map(pyStr).join(', ')}]`);
-        lines.push(`x = np.arange(len(x_labels))`);
-      }
       const markers = ['o', 's', '^', 'D', 'v', 'P', '*'];
-      dataModel.series.forEach((s, i) => {
-        lines.push(`y_${i} = [${fmtNumList(s.values)}]`);
-        lines.push(
-          `ax.plot(x, y_${i}, marker='${markers[i % markers.length]}', linewidth=2.0, markersize=5.5, label=${pyStr(s.name)}, color=colors[${i} % len(colors)])`
-        );
-        if (style.showDataLabels) {
+      if (dataModel.perSeriesX && dataModel.xIsNumeric) {
+        dataModel.series.forEach((s, i) => {
+          const targetAx = hasDualY && s.yAxis === 'right' ? 'ax2' : 'ax';
+          lines.push(`x_${i} = [${fmtNumList(s.xValues || dataModel.xValues)}]`);
+          lines.push(`y_${i} = [${fmtNumList(s.values)}]`);
           lines.push(
-            `for xi, yi in zip(x, y_${i}): ax.annotate(f'{yi:.${style.decimals}f}', (xi, yi), textcoords='offset points', xytext=(0, 6), ha='center', fontsize=${style.labelFontSize})`
+            `${targetAx}.plot(x_${i}, y_${i}, marker='${markers[i % markers.length]}', linewidth=2.0, markersize=5.5, label=${pyStr(s.name)}, color=colors[${i} % len(colors)])`
           );
+          if (style.showDataLabels) {
+            lines.push(
+              `for xi, yi in zip(x_${i}, y_${i}): ${targetAx}.annotate(f'{yi:.${style.decimals}f}', (xi, yi), textcoords='offset points', xytext=(0, 6), ha='center', fontsize=${style.labelFontSize})`
+            );
+          }
+        });
+      } else {
+        if (dataModel.xIsNumeric) {
+          lines.push(`x = [${fmtNumList(dataModel.xValues)}]`);
+        } else {
+          lines.push(`x_labels = [${dataModel.categories.map(pyStr).join(', ')}]`);
+          lines.push(`x = np.arange(len(x_labels))`);
         }
-      });
-      if (!dataModel.xIsNumeric) {
-        lines.push(`ax.set_xticks(x)`);
-        lines.push(`ax.set_xticklabels(x_labels, rotation=${style.xTickAngle})`);
+        dataModel.series.forEach((s, i) => {
+          const targetAx = hasDualY && s.yAxis === 'right' ? 'ax2' : 'ax';
+          lines.push(`y_${i} = [${fmtNumList(s.values)}]`);
+          lines.push(
+            `${targetAx}.plot(x, y_${i}, marker='${markers[i % markers.length]}', linewidth=2.0, markersize=5.5, label=${pyStr(s.name)}, color=colors[${i} % len(colors)])`
+          );
+          if (style.showDataLabels) {
+            lines.push(
+              `for xi, yi in zip(x, y_${i}): ${targetAx}.annotate(f'{yi:.${style.decimals}f}', (xi, yi), textcoords='offset points', xytext=(0, 6), ha='center', fontsize=${style.labelFontSize})`
+            );
+          }
+        });
+        if (!dataModel.xIsNumeric) {
+          lines.push(`ax.set_xticks(x)`);
+          lines.push(`ax.set_xticklabels(x_labels, rotation=${style.xTickAngle})`);
+        }
       }
     } else if (chartType === 'scatter') {
       dataModel.series.forEach((s, i) => {
+        const targetAx = hasDualY && s.yAxis === 'right' ? 'ax2' : 'ax';
         lines.push(`x_${i} = [${fmtNumList(s.points.map(p => p.x))}]`);
         lines.push(`y_${i} = [${fmtNumList(s.points.map(p => p.y))}]`);
         lines.push(
-          `ax.scatter(x_${i}, y_${i}, s=48, alpha=0.85, edgecolors='white', linewidths=0.6, label=${pyStr(s.name)}, color=colors[${i} % len(colors)])`
+          `${targetAx}.scatter(x_${i}, y_${i}, s=48, alpha=0.85, edgecolors='white', linewidths=0.6, label=${pyStr(s.name)}, color=colors[${i} % len(colors)])`
         );
         if (style.showDataLabels) {
           lines.push(
-            `for xi, yi in zip(x_${i}, y_${i}): ax.annotate(f'({xi:.${style.decimals}f},{yi:.${style.decimals}f})', (xi, yi), textcoords='offset points', xytext=(4, 4), fontsize=${style.labelFontSize})`
+            `for xi, yi in zip(x_${i}, y_${i}): ${targetAx}.annotate(f'({xi:.${style.decimals}f},{yi:.${style.decimals}f})', (xi, yi), textcoords='offset points', xytext=(4, 4), fontsize=${style.labelFontSize})`
           );
         }
       });
@@ -321,6 +345,7 @@
     if (style.title) lines.push(`ax.set_title(${pyStr(style.title)}, fontsize=${style.titleFontSize}, fontweight='bold', pad=10)`);
     if (style.xLabel) lines.push(`ax.set_xlabel(${pyStr(style.xLabel)}, fontsize=${style.axisFontSize})`);
     if (style.yLabel) lines.push(`ax.set_ylabel(${pyStr(style.yLabel)}, fontsize=${style.axisFontSize})`);
+    if (hasDualY && style.y2Label) lines.push(`ax2.set_ylabel(${pyStr(style.y2Label)}, fontsize=${style.axisFontSize})`);
 
     if (chartType !== 'heatmap') {
       if (dataModel.xIsNumeric && (style.xMin !== '' || style.xMax !== '')) {
@@ -329,8 +354,14 @@
       if (style.yMin !== '' || style.yMax !== '') {
         lines.push(`ax.set_ylim(${style.yMin !== '' ? style.yMin : 'None'}, ${style.yMax !== '' ? style.yMax : 'None'})`);
       }
+      if (hasDualY && (style.y2Min !== '' || style.y2Max !== '')) {
+        lines.push(`ax2.set_ylim(${style.y2Min !== '' ? style.y2Min : 'None'}, ${style.y2Max !== '' ? style.y2Max : 'None'})`);
+      }
       if (style.yTickCount) {
         lines.push(`ax.yaxis.set_major_locator(MaxNLocator(nbins=${style.yTickCount}))`);
+      }
+      if (hasDualY && style.y2TickCount) {
+        lines.push(`ax2.yaxis.set_major_locator(MaxNLocator(nbins=${style.y2TickCount}))`);
       }
       if (dataModel.xIsNumeric && style.xTickCount) {
         lines.push(`ax.xaxis.set_major_locator(MaxNLocator(nbins=${style.xTickCount}))`);
@@ -338,16 +369,29 @@
     }
 
     lines.push(`ax.tick_params(direction=${pyStr(style.tickDirection)}, labelsize=${style.tickFontSize})`);
+    if (hasDualY) {
+      lines.push(`ax2.tick_params(direction=${pyStr(style.tickDirection)}, labelsize=${style.tickFontSize})`);
+    }
     if (style.frameStyle === 'l-frame' && chartType !== 'heatmap') {
       lines.push(`ax.spines['top'].set_visible(False)`);
-      lines.push(`ax.spines['right'].set_visible(False)`);
+      if (!hasDualY) {
+        lines.push(`ax.spines['right'].set_visible(False)`);
+      } else {
+        lines.push(`ax2.spines['top'].set_visible(False)`);
+      }
     }
     if (style.showGrid && chartType !== 'heatmap') {
       lines.push(`ax.grid(axis='y', linestyle='--', alpha=0.35)`);
     }
     if (style.legendPos !== 'none' && chartType !== 'heatmap' && chartType !== 'box') {
-      const locMap = { top: "loc='upper center', bbox_to_anchor=(0.5, 1.15), ncol=4", right: "loc='center left', bbox_to_anchor=(1.02, 0.5)", inside: "loc='best'" };
-      lines.push(`ax.legend(frameon=False, ${locMap[style.legendPos] || "loc='best'"})`);
+      const locMap = { top: "loc='upper center', bbox_to_anchor=(0.5, 1.15), ncol=4", right: "loc='center left', bbox_to_anchor=(1.12, 0.5)", inside: "loc='best'" };
+      if (hasDualY) {
+        lines.push(`h1, l1 = ax.get_legend_handles_labels()`);
+        lines.push(`h2, l2 = ax2.get_legend_handles_labels()`);
+        lines.push(`ax.legend(h1 + h2, l1 + l2, frameon=False, ${locMap[style.legendPos] || "loc='best'"})`);
+      } else {
+        lines.push(`ax.legend(frameon=False, ${locMap[style.legendPos] || "loc='best'"})`);
+      }
     }
     lines.push(`plt.tight_layout()`);
     lines.push(`plt.savefig('scientific_plot.png', dpi=300, bbox_inches='tight')`);
@@ -370,8 +414,9 @@
       const grpVals = [];
       const yVals = [];
       dataModel.series.forEach(s => {
+        const seriesX = s.xValues || dataModel.xValues;
         s.values.forEach((v, idx) => {
-          const xv = dataModel.xIsNumeric ? dataModel.xValues[idx] : dataModel.categories[idx];
+          const xv = dataModel.xIsNumeric ? seriesX[idx] : dataModel.categories[idx];
           xVals.push(typeof xv === 'number' ? xv : rStr(xv));
           grpVals.push(rStr(s.name));
           yVals.push(Number(v.toFixed(4)));
@@ -475,36 +520,71 @@
       ``
     ];
 
+    const hasDualY = Boolean(dataModel.dualYAxis) && ['bar', 'line', 'scatter'].includes(chartType);
     if (chartType === 'bar') {
-      const mat = dataModel.categories
-        .map((_, idx) => '  ' + dataModel.series.map(s => Number((s.values[idx] || 0).toFixed(4))).join(' '))
-        .join(';\n');
       lines.push(`cats = categorical({${dataModel.categories.map(matStr).join(', ')}});`);
-      lines.push(`Y = [\n${mat}\n];`);
       lines.push(`colororder(C);`);
-      lines.push(`b = bar(cats, Y);`);
-      lines.push(`legend({${dataModel.series.map(s => matStr(s.name)).join(', ')}});`);
-    } else if (chartType === 'line') {
-      lines.push(`colororder(C); hold on;`);
-      if (dataModel.xIsNumeric) {
-        lines.push(`x = [${fmtNumList(dataModel.xValues)}];`);
+      if (hasDualY) {
+        lines.push(`yyaxis left; hold on;`);
+        dataModel.series.filter(s => s.yAxis !== 'right').forEach(s => {
+          lines.push(`bar(cats, [${fmtNumList(s.values)}], 'DisplayName', ${matStr(s.name)});`);
+        });
+        lines.push(`yyaxis right; hold on;`);
+        dataModel.series.filter(s => s.yAxis === 'right').forEach(s => {
+          lines.push(`bar(cats, [${fmtNumList(s.values)}], 0.45, 'DisplayName', ${matStr(s.name)});`);
+        });
       } else {
-        lines.push(`x = 1:${dataModel.categories.length};`);
+        const mat = dataModel.categories
+          .map((_, idx) => '  ' + dataModel.series.map(s => Number((s.values[idx] || 0).toFixed(4))).join(' '))
+          .join(';\n');
+        lines.push(`Y = [\n${mat}\n];`);
+        lines.push(`b = bar(cats, Y);`);
       }
-      dataModel.series.forEach((s, i) => {
-        lines.push(`plot(x, [${fmtNumList(s.values)}], '-o', 'LineWidth', 1.8, 'DisplayName', ${matStr(s.name)});`);
-      });
+      lines.push(`legend('show');`);
+    } else if (chartType === 'line') {
+      lines.push(`colororder(C);`);
+      const emitMatLine = s => {
+        const seriesX = s.xValues || dataModel.xValues;
+        if (dataModel.perSeriesX && dataModel.xIsNumeric) {
+          return `plot([${fmtNumList(seriesX)}], [${fmtNumList(s.values)}], '-o', 'LineWidth', 1.8, 'DisplayName', ${matStr(s.name)});`;
+        }
+        return `plot(x, [${fmtNumList(s.values)}], '-o', 'LineWidth', 1.8, 'DisplayName', ${matStr(s.name)});`;
+      };
+      if (!(dataModel.perSeriesX && dataModel.xIsNumeric)) {
+        lines.push(dataModel.xIsNumeric ? `x = [${fmtNumList(dataModel.xValues)}];` : `x = 1:${dataModel.categories.length};`);
+      }
+      if (hasDualY) {
+        lines.push(`yyaxis left; hold on;`);
+        dataModel.series.filter(s => s.yAxis !== 'right').forEach(s => lines.push(emitMatLine(s)));
+        lines.push(`yyaxis right; hold on;`);
+        dataModel.series.filter(s => s.yAxis === 'right').forEach(s => lines.push(emitMatLine(s)));
+      } else {
+        lines.push(`hold on;`);
+        dataModel.series.forEach(s => lines.push(emitMatLine(s)));
+      }
       if (!dataModel.xIsNumeric) {
         lines.push(`xticks(x); xticklabels({${dataModel.categories.map(matStr).join(', ')}});`);
       }
       lines.push(`legend('show');`);
     } else if (chartType === 'scatter') {
-      lines.push(`colororder(C); hold on;`);
-      dataModel.series.forEach(s => {
-        lines.push(
-          `scatter([${fmtNumList(s.points.map(p => p.x))}], [${fmtNumList(s.points.map(p => p.y))}], 42, 'filled', 'DisplayName', ${matStr(s.name)});`
-        );
-      });
+      lines.push(`colororder(C);`);
+      if (hasDualY) {
+        lines.push(`yyaxis left; hold on;`);
+        dataModel.series.filter(s => s.yAxis !== 'right').forEach(s => {
+          lines.push(`scatter([${fmtNumList(s.points.map(p => p.x))}], [${fmtNumList(s.points.map(p => p.y))}], 42, 'filled', 'DisplayName', ${matStr(s.name)});`);
+        });
+        lines.push(`yyaxis right; hold on;`);
+        dataModel.series.filter(s => s.yAxis === 'right').forEach(s => {
+          lines.push(`scatter([${fmtNumList(s.points.map(p => p.x))}], [${fmtNumList(s.points.map(p => p.y))}], 42, 'filled', 'DisplayName', ${matStr(s.name)});`);
+        });
+      } else {
+        lines.push(`hold on;`);
+        dataModel.series.forEach(s => {
+          lines.push(
+            `scatter([${fmtNumList(s.points.map(p => p.x))}], [${fmtNumList(s.points.map(p => p.y))}], 42, 'filled', 'DisplayName', ${matStr(s.name)});`
+          );
+        });
+      }
       lines.push(`legend('show');`);
     } else if (chartType === 'heatmap') {
       const mat = dataModel.matrix.map(r => '  ' + fmtNumList(r)).join(';\n');
@@ -526,9 +606,25 @@
     if (chartType !== 'heatmap') {
       if (style.title) lines.push(`title(${matStr(style.title)}, 'FontSize', ${style.titleFontSize}, 'Interpreter', 'tex');`);
       if (style.xLabel) lines.push(`xlabel(${matStr(style.xLabel)}, 'FontSize', ${style.axisFontSize}, 'Interpreter', 'tex');`);
-      if (style.yLabel) lines.push(`ylabel(${matStr(style.yLabel)}, 'FontSize', ${style.axisFontSize}, 'Interpreter', 'tex');`);
-      if (style.yMin !== '' || style.yMax !== '') {
-        lines.push(`ylim([${style.yMin !== '' ? style.yMin : '-inf'} ${style.yMax !== '' ? style.yMax : 'inf'}]);`);
+      if (hasDualY) {
+        lines.push(`yyaxis left;`);
+        if (style.yLabel) lines.push(`ylabel(${matStr(style.yLabel)}, 'FontSize', ${style.axisFontSize}, 'Interpreter', 'tex');`);
+        if (style.yMin !== '' || style.yMax !== '') {
+          lines.push(`ylim([${style.yMin !== '' ? style.yMin : '-inf'} ${style.yMax !== '' ? style.yMax : 'inf'}]);`);
+        }
+        lines.push(`yyaxis right;`);
+        if (style.y2Label) lines.push(`ylabel(${matStr(style.y2Label)}, 'FontSize', ${style.axisFontSize}, 'Interpreter', 'tex');`);
+        if (style.y2Min !== '' || style.y2Max !== '') {
+          lines.push(`ylim([${style.y2Min !== '' ? style.y2Min : '-inf'} ${style.y2Max !== '' ? style.y2Max : 'inf'}]);`);
+        }
+      } else {
+        if (style.yLabel) lines.push(`ylabel(${matStr(style.yLabel)}, 'FontSize', ${style.axisFontSize}, 'Interpreter', 'tex');`);
+        if (style.yMin !== '' || style.yMax !== '') {
+          lines.push(`ylim([${style.yMin !== '' ? style.yMin : '-inf'} ${style.yMax !== '' ? style.yMax : 'inf'}]);`);
+        }
+      }
+      if (dataModel.xIsNumeric && (style.xMin !== '' || style.xMax !== '')) {
+        lines.push(`xlim([${style.xMin !== '' ? style.xMin : '-inf'} ${style.xMax !== '' ? style.xMax : 'inf'}]);`);
       }
       lines.push(`set(gca, 'FontName', ${matStr(fontName)}, 'FontSize', ${style.tickFontSize}, 'TickDir', '${style.tickDirection}', 'Box', '${style.frameStyle === 'box' ? 'on' : 'off'}');`);
       if (style.showGrid) lines.push(`grid on;`);
@@ -560,8 +656,9 @@
 
     if (chartType === 'bar' || chartType === 'line') {
       dataModel.series.forEach((s, i) => {
+        const seriesX = s.xValues || dataModel.xValues;
         const coords = s.values
-          .map((v, idx) => `(${dataModel.xIsNumeric ? dataModel.xValues[idx] : idx + 1}, ${Number(v.toFixed(3))})`)
+          .map((v, idx) => `(${dataModel.xIsNumeric ? seriesX[idx] : idx + 1}, ${Number(v.toFixed(3))})`)
           .join(' ');
         const styleOpt = chartType === 'bar' ? `ybar, fill=pal${(i % colors.length) + 1}` : `color=pal${(i % colors.length) + 1}, mark=*, thick`;
         lines.push(`\\addplot[${styleOpt}] coordinates { ${coords} };`);
@@ -595,6 +692,9 @@
           yLabel: style.yLabel,
           xRange: [style.xMin || 'auto', style.xMax || 'auto'],
           yRange: [style.yMin || 'auto', style.yMax || 'auto'],
+          dualYAxis: Boolean(ctx.dataModel && ctx.dataModel.dualYAxis),
+          y2Label: style.y2Label,
+          y2Range: [style.y2Min || 'auto', style.y2Max || 'auto'],
           showDataLabels: style.showDataLabels,
           tickDirection: style.tickDirection
         }
