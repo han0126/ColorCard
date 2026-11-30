@@ -132,8 +132,22 @@
       showGrid: true,
       legendPos: 'top', // top | right | inside | none
       darkBg: false,
+      aspectPreset: '16:10',
+      aspectW: 16,
+      aspectH: 10,
       fileName: 'scientific-figure'
     }
+  };
+
+  const ASPECT_PRESETS = {
+    '16:10': [16, 10],
+    '3:2': [3, 2],
+    '4:3': [4, 3],
+    '16:9': [16, 9],
+    '1:1': [1, 1],
+    '4:5': [4, 5],
+    '3:4': [3, 4],
+    '2:1': [2, 1]
   };
 
   const els = {};
@@ -153,6 +167,7 @@
       'plotTickDirSelect', 'plotFrameStyleSelect', 'plotGridCheck', 'plotDataLabelsCheck',
       'plotDecimalsSelect', 'plotLegendPosSelect', 'plotDarkBgCheck', 'plotTitleSizeInput',
       'plotAxisSizeInput', 'plotTickSizeInput', 'plotFontFamilySelect', 'plotLatexCheck',
+      'plotAspectSelect', 'plotAspectWInput', 'plotAspectHInput', 'plotSizeInfoBadge',
       'plotLabelSizeInput', 'plotCanvasWrap', 'plotExportNameInput', 'plotCodeTabs',
       'plotCodeOutput', 'plotCopyCodeBtn', 'plotDownloadCodeBtn', 'plotPaletteInfoBadge'
     ];
@@ -587,6 +602,7 @@
 
     if (dataModel.empty) {
       els.plotCanvasWrap.innerHTML = `<div class="plot-empty-msg">请上传 Excel / CSV 文件或点击上方「示例数据」开始科研绘图</div>`;
+      if (els.plotSizeInfoBadge) els.plotSizeInfoBadge.textContent = '';
       if (els.plotCodeOutput) els.plotCodeOutput.textContent = '// 载入数据后将在此生成对应科研绘图代码';
       return;
     }
@@ -598,8 +614,6 @@
     const muted = dark ? '#94A3B8' : '#475569';
     const gridCol = dark ? 'rgba(148,163,184,0.2)' : '#E2E8F0';
 
-    const W = 760;
-    const H = 480;
     const hasDualY = Boolean(dataModel.dualYAxis);
     const hasTopLegend = st.legendPos === 'top' && pState.chartType !== 'heatmap' && pState.chartType !== 'box';
     const hasRightLegend = st.legendPos === 'right' && pState.chartType !== 'heatmap' && pState.chartType !== 'box';
@@ -620,9 +634,27 @@
       t: (st.title ? 44 : 20) + (hasTopLegend ? 28 : 0),
       b: 58 + rotExtraBottom
     };
+
+    const rw = Math.max(0.1, Number(st.aspectW) || 16);
+    const rh = Math.max(0.1, Number(st.aspectH) || 10);
+    const ratio = Math.max(0.2, Math.min(5, rw / rh));
+    const baseArea = 760 * 475;
+    let W = Math.round(Math.sqrt(baseArea * ratio));
+    let H = Math.round(W / ratio);
+    const scaleUp = Math.max(1, (pad.l + pad.r + 180) / W, (pad.t + pad.b + 150) / H);
+    if (scaleUp > 1) {
+      W = Math.round(W * scaleUp);
+      H = Math.round(H * scaleUp);
+    }
+
     const pw = W - pad.l - pad.r;
     const ph = H - pad.t - pad.b;
     const clipId = 'plotClip_' + Math.random().toString(36).slice(2, 7);
+
+    if (els.plotSizeInfoBadge) {
+      els.plotSizeInfoBadge.textContent = `${W} × ${H} (${Number(rw.toFixed(2))}:${Number(rh.toFixed(2))})`;
+    }
+    els.plotCanvasWrap.style.setProperty('--plot-aspect', (W / H).toFixed(4));
 
     let svgBody = `<defs><clipPath id="${clipId}"><rect x="${pad.l}" y="${pad.t}" width="${pw}" height="${ph}"/></clipPath></defs>`;
     svgBody += `<rect x="0" y="0" width="${W}" height="${H}" fill="${bg}"/>`;
@@ -671,7 +703,7 @@
         dataModel,
         colors,
         paletteName: palette.name,
-        style: st
+        style: { ...st, canvasWidth: W, canvasHeight: H }
       });
       els.plotCodeOutput.textContent = code;
     }
@@ -1378,6 +1410,9 @@
     if (els.plotAxisSizeInput) els.plotAxisSizeInput.value = String(st.axisFontSize);
     if (els.plotTickSizeInput) els.plotTickSizeInput.value = String(st.tickFontSize);
     if (els.plotFontFamilySelect) els.plotFontFamilySelect.value = st.fontFamily;
+    if (els.plotAspectSelect) els.plotAspectSelect.value = st.aspectPreset || '16:10';
+    if (els.plotAspectWInput) els.plotAspectWInput.value = String(st.aspectW ?? 16);
+    if (els.plotAspectHInput) els.plotAspectHInput.value = String(st.aspectH ?? 10);
     if (els.plotLatexCheck) els.plotLatexCheck.checked = st.enableLatex;
     els.plotLabelSizeInput.value = String(st.labelFontSize);
     els.plotExportNameInput.value = st.fileName;
@@ -1658,6 +1693,39 @@
     bindChange(els.plotDecimalsSelect, 'decimals', v => parseInt(v, 10) || 0);
     bindChange(els.plotLegendPosSelect, 'legendPos');
     bindChange(els.plotDarkBgCheck, 'darkBg');
+
+    // Aspect ratio preset + custom W : H inputs
+    if (els.plotAspectSelect) {
+      els.plotAspectSelect.addEventListener('change', e => {
+        const val = e.target.value;
+        pState.style.aspectPreset = val;
+        if (ASPECT_PRESETS[val]) {
+          const [aw, ah] = ASPECT_PRESETS[val];
+          pState.style.aspectW = aw;
+          pState.style.aspectH = ah;
+          if (els.plotAspectWInput) els.plotAspectWInput.value = String(aw);
+          if (els.plotAspectHInput) els.plotAspectHInput.value = String(ah);
+          renderPlot();
+        } else if (els.plotAspectWInput) {
+          els.plotAspectWInput.focus();
+        }
+      });
+    }
+    const onCustomAspectInput = () => {
+      const aw = parseFloat(els.plotAspectWInput && els.plotAspectWInput.value);
+      const ah = parseFloat(els.plotAspectHInput && els.plotAspectHInput.value);
+      if (!Number.isFinite(aw) || aw <= 0 || !Number.isFinite(ah) || ah <= 0) return;
+      pState.style.aspectW = aw;
+      pState.style.aspectH = ah;
+      const matched = Object.entries(ASPECT_PRESETS).find(
+        ([, [pw, ph]]) => Math.abs(aw / ah - pw / ph) < 1e-4 && aw === pw && ah === ph
+      );
+      pState.style.aspectPreset = matched ? matched[0] : 'custom';
+      if (els.plotAspectSelect) els.plotAspectSelect.value = pState.style.aspectPreset;
+      renderPlot();
+    };
+    if (els.plotAspectWInput) els.plotAspectWInput.addEventListener('input', onCustomAspectInput);
+    if (els.plotAspectHInput) els.plotAspectHInput.addEventListener('input', onCustomAspectInput);
 
     // Quick LaTeX formula insertion into the last focused text input
     let lastFormulaTarget = els.plotYLabelInput;
