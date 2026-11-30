@@ -199,280 +199,303 @@
 
   <!-- 工作区 2：Excel 上传与科研数据绘图工作台 -->
   <section id="plotterWorkspace" class="plotter-workspace hidden" aria-label="Excel 数据科研绘图工作台">
-    <!-- 左侧控制面板 -->
-    <div class="plotter-sidebar">
-      <!-- 1. 数据上传与工作表 -->
-      <div class="plotter-card">
-        <div class="plotter-card-header">
-          <h3>1. 上传 Excel / CSV 数据</h3>
-          <div class="sample-btns">
-            <button class="btn-xs" data-sample-key="bar" type="button">柱图示例</button>
-            <button class="btn-xs" data-sample-key="line" type="button">折线示例</button>
-            <button class="btn-xs" data-sample-key="heatmap" type="button">热图示例</button>
-          </div>
-        </div>
-        <label class="dropzone" id="plotDropZone" for="plotFileInput">
-          <input id="plotFileInput" type="file" accept=".xlsx,.xlsm,.csv,.tsv" hidden />
-          <strong>点击上传或拖拽 Excel (.xlsx) / CSV 文件</strong>
-          <span>首行为表头，支持多工作表与多列数值自动识别</span>
-        </label>
-        <div class="plot-file-meta" id="plotFileMeta">尚未加载数据</div>
-        <div class="plot-row hidden" id="plotSheetRow">
-          <label for="plotSheetSelect">工作表</label>
-          <select id="plotSheetSelect"></select>
-        </div>
-        <div id="plotPreviewTableWrap" class="preview-table-wrap"></div>
+    <!-- 左侧控制面板（3 个紧凑标签页，不需长距离滚动） -->
+    <aside class="plotter-sidebar">
+      <div class="sidebar-tabs" id="plotterSidebarTabs" role="tablist" aria-label="绘图设置分类">
+        <button class="sidebar-tab active" data-stab="data" type="button">📁 数据与映射</button>
+        <button class="sidebar-tab" data-stab="axes" type="button">📐 坐标与公式</button>
+        <button class="sidebar-tab" data-stab="style" type="button">🎨 配色与字体</button>
       </div>
 
-      <!-- 2. 图表类型与坐标映射 -->
-      <div class="plotter-card">
-        <div class="plotter-card-header">
-          <h3>2. 图表类型与数据映射</h3>
-        </div>
-        <div class="plot-form-grid">
-          <label class="plot-field">
-            <span>图表类型</span>
-            <select id="plotChartType">
-              <option value="bar">分组柱状图 (Bar)</option>
-              <option value="line">多组折线图 (Line)</option>
-              <option value="scatter">散点分布图 (Scatter)</option>
-              <option value="heatmap">热力矩阵图 (Heatmap)</option>
-              <option value="box">箱线分布图 (Boxplot)</option>
-            </select>
-          </label>
-          <label class="plot-field" id="plotMultiXModeWrap">
-            <span>多 X 列模式</span>
-            <select id="plotMultiXModeSelect">
-              <option value="auto">智能匹配 (线/散点配对，柱/热图拼接)</option>
-              <option value="paired">逐对配对系列 (Xᵢ vs Yᵢ)</option>
-              <option value="concat">合并为 X 轴标签 (X₁ ~ X₂)</option>
-            </select>
-          </label>
-        </div>
-        <div class="plot-field">
-          <div class="field-label-row">
-            <span>X 轴数据列（可单选或多选）</span>
+      <!-- Tab 1: 数据上传与坐标映射 -->
+      <div class="sidebar-panel" data-spanel="data">
+        <div class="plotter-card">
+          <div class="plotter-card-header">
+            <h3>上传 Excel / CSV 数据</h3>
             <div class="sample-btns">
-              <button id="plotXResetBtn" class="btn-xs" type="button">仅第1列</button>
-              <button id="plotXAllBtn" class="btn-xs" type="button">全选</button>
+              <button class="btn-xs" data-sample-key="bar" type="button">柱图示例</button>
+              <button class="btn-xs" data-sample-key="line" type="button">折线示例</button>
+              <button class="btn-xs" data-sample-key="heatmap" type="button">热图示例</button>
             </div>
           </div>
-          <div id="plotXColsBox" class="ycols-box"></div>
-        </div>
-        <div class="plot-field">
-          <div class="field-label-row">
-            <span>Y 轴数据列（可单选或多选）</span>
-            <div class="sample-btns">
-              <button id="plotYResetBtn" class="btn-xs" type="button">仅数值列</button>
-              <button id="plotYAllBtn" class="btn-xs" type="button">全选</button>
-            </div>
+          <label class="dropzone" id="plotDropZone" for="plotFileInput">
+            <input id="plotFileInput" type="file" accept=".xlsx,.xlsm,.csv,.tsv" hidden />
+            <strong>点击上传或拖拽 .xlsx / .csv 文件</strong>
+            <span>首行为表头，支持多工作表与多列数值识别</span>
+          </label>
+          <div class="plot-file-meta" id="plotFileMeta">尚未加载数据</div>
+          <div class="plot-row hidden" id="plotSheetRow">
+            <label for="plotSheetSelect">工作表</label>
+            <select id="plotSheetSelect"></select>
           </div>
-          <div id="plotYColsBox" class="ycols-box"></div>
-        </div>
-        <div class="plot-field">
-          <div class="field-label-row">
-            <label class="toggle-chip toggle-chip-sm">
-              <input id="plotDualYCheck" type="checkbox" />
-              <span>启用双 Y 轴（分设左 / 右不同刻度）</span>
-            </label>
-          </div>
-          <div id="plotYAxisAssignWrap" class="yaxis-assign-wrap hidden">
-            <span class="yaxis-assign-hint">点击切换各系列所属 Y 轴（左轴 / 右轴）：</span>
-            <div id="plotYAxisAssignBox" class="ycols-box"></div>
-          </div>
-        </div>
-        <div class="plot-form-grid">
-          <label class="plot-field">
-            <span>分组列 (长表可选)</span>
-            <select id="plotGroupColSelect"></select>
-          </label>
-          <label class="plot-field">
-            <span>误差棒列 (单 Y 列可选)</span>
-            <select id="plotErrColSelect"></select>
-          </label>
-        </div>
-      </div>
-
-      <!-- 3. 科研配色方案 -->
-      <div class="plotter-card">
-        <div class="plotter-card-header">
-          <h3>3. 科研配色方案</h3>
-          <div class="sample-btns">
-            <button id="plotAutoPaletteBtn" class="btn btn-primary btn-xs-accent" type="button">✨ 自动匹配科研配色</button>
-            <button id="plotReversePaletteBtn" class="btn-xs" type="button">⇄ 反转</button>
-          </div>
-        </div>
-        <div class="plot-field">
-          <select id="plotPaletteSelect"></select>
-        </div>
-        <div id="plotPaletteStrip" class="plot-palette-strip"></div>
-      </div>
-
-      <!-- 4. 坐标轴、刻度、标题与数据标签手动编辑 -->
-      <div class="plotter-card">
-        <div class="plotter-card-header">
-          <h3>4. 标题、坐标轴、刻度与数据标签</h3>
-          <button id="plotResetRangesBtn" class="btn-xs" type="button" title="清空 X/Y/右Y 手动范围，恢复自动计算">重置范围</button>
-        </div>
-        <div class="plot-form-grid">
-          <label class="plot-field plot-span-2">
-            <span>图表主标题 (Title)</span>
-            <input id="plotTitleInput" type="text" placeholder="输入图表标题..." />
-          </label>
-          <label class="plot-field">
-            <span>X 轴标题</span>
-            <input id="plotXLabelInput" type="text" placeholder="X 轴名称" />
-          </label>
-          <label class="plot-field">
-            <span>左 Y 轴标题</span>
-            <input id="plotYLabelInput" type="text" placeholder="Y 轴名称" />
-          </label>
-          <label class="plot-field">
-            <span>X 轴范围 Min</span>
-            <input id="plotXMinInput" type="number" step="any" placeholder="自动 (数值或序号1)" />
-          </label>
-          <label class="plot-field">
-            <span>X 轴范围 Max</span>
-            <input id="plotXMaxInput" type="number" step="any" placeholder="自动 (数值或序号N)" />
-          </label>
-          <label class="plot-field">
-            <span>左 Y / 色阶范围 Min</span>
-            <input id="plotYMinInput" type="number" step="any" placeholder="自动" />
-          </label>
-          <label class="plot-field">
-            <span>左 Y / 色阶范围 Max</span>
-            <input id="plotYMaxInput" type="number" step="any" placeholder="自动" />
-          </label>
-          <label class="plot-field">
-            <span>X 轴期望刻度数</span>
-            <input id="plotXTicksInput" type="number" min="2" max="15" value="6" />
-          </label>
-          <label class="plot-field">
-            <span>左 Y 轴期望刻度数</span>
-            <input id="plotYTicksInput" type="number" min="2" max="15" value="5" />
-          </label>
+          <details class="preview-details" open>
+            <summary>查看表格数据预览</summary>
+            <div id="plotPreviewTableWrap" class="preview-table-wrap"></div>
+          </details>
         </div>
 
-        <!-- 右 Y 轴独立配置区（仅双 Y 轴开启时显示） -->
-        <div id="plotDualYConfigWrap" class="dual-y-config hidden">
-          <div class="dual-y-title">右 Y 轴 (Secondary Y-Axis) 设置</div>
+        <div class="plotter-card">
+          <div class="plotter-card-header">
+            <h3>图表类型与 X / Y 数据列</h3>
+          </div>
           <div class="plot-form-grid">
             <label class="plot-field">
-              <span>右 Y 轴标题</span>
-              <input id="plotY2LabelInput" type="text" placeholder="右 Y 轴名称" />
+              <span>图表类型</span>
+              <select id="plotChartType">
+                <option value="bar">分组柱状图 (Bar)</option>
+                <option value="line">多组折线图 (Line)</option>
+                <option value="scatter">散点分布图 (Scatter)</option>
+                <option value="heatmap">热力矩阵图 (Heatmap)</option>
+                <option value="box">箱线分布图 (Boxplot)</option>
+              </select>
+            </label>
+            <label class="plot-field" id="plotMultiXModeWrap">
+              <span>多 X 列模式</span>
+              <select id="plotMultiXModeSelect">
+                <option value="auto">智能匹配 (线/散点配对，柱/热图拼接)</option>
+                <option value="paired">逐对配对系列 (Xᵢ vs Yᵢ)</option>
+                <option value="concat">合并为 X 轴标签 (X₁ ~ X₂)</option>
+              </select>
+            </label>
+          </div>
+          <div class="plot-field">
+            <div class="field-label-row">
+              <span>X 轴数据列（可单选或多选）</span>
+              <div class="sample-btns">
+                <button id="plotXResetBtn" class="btn-xs" type="button">仅第1列</button>
+                <button id="plotXAllBtn" class="btn-xs" type="button">全选</button>
+              </div>
+            </div>
+            <div id="plotXColsBox" class="ycols-box"></div>
+          </div>
+          <div class="plot-field">
+            <div class="field-label-row">
+              <span>Y 轴数据列（可单选或多选）</span>
+              <div class="sample-btns">
+                <button id="plotYResetBtn" class="btn-xs" type="button">仅数值列</button>
+                <button id="plotYAllBtn" class="btn-xs" type="button">全选</button>
+              </div>
+            </div>
+            <div id="plotYColsBox" class="ycols-box"></div>
+          </div>
+          <div class="plot-field">
+            <div class="field-label-row">
+              <label class="toggle-chip toggle-chip-sm">
+                <input id="plotDualYCheck" type="checkbox" />
+                <span>启用双 Y 轴（分设左 / 右不同刻度）</span>
+              </label>
+            </div>
+            <div id="plotYAxisAssignWrap" class="yaxis-assign-wrap hidden">
+              <span class="yaxis-assign-hint">点击切换各系列所属 Y 轴（左轴 / 右轴）：</span>
+              <div id="plotYAxisAssignBox" class="ycols-box"></div>
+            </div>
+          </div>
+          <div class="plot-form-grid">
+            <label class="plot-field">
+              <span>分组列 (长表可选)</span>
+              <select id="plotGroupColSelect"></select>
             </label>
             <label class="plot-field">
-              <span>右 Y 轴期望刻度数</span>
-              <input id="plotY2TicksInput" type="number" min="2" max="15" value="5" />
-            </label>
-            <label class="plot-field">
-              <span>右 Y 轴范围 Min</span>
-              <input id="plotY2MinInput" type="number" step="any" placeholder="自动" />
-            </label>
-            <label class="plot-field">
-              <span>右 Y 轴范围 Max</span>
-              <input id="plotY2MaxInput" type="number" step="any" placeholder="自动" />
+              <span>误差棒列 (单 Y 列可选)</span>
+              <select id="plotErrColSelect"></select>
             </label>
           </div>
         </div>
+      </div>
 
-        <div class="plot-form-grid">
-          <label class="plot-field plot-span-2">
-            <span>自定义 X 轴刻度标签 (逗号分隔，留空用原数据)</span>
-            <input id="plotXTickLabelsInput" type="text" placeholder="例如: Ctrl, Treat A, Treat B" />
-          </label>
-          <label class="plot-field">
-            <span>X 刻度旋转</span>
-            <select id="plotXTickAngleSelect">
-              <option value="0">0° (水平)</option>
-              <option value="30">30°</option>
-              <option value="45">45°</option>
-            </select>
-          </label>
-          <label class="plot-field">
-            <span>刻度朝向</span>
-            <select id="plotTickDirSelect">
-              <option value="in">向内 (Nature/Origin)</option>
-              <option value="out">向外 (经典)</option>
-            </select>
-          </label>
-          <label class="plot-field">
-            <span>坐标轴框线</span>
-            <select id="plotFrameStyleSelect">
-              <option value="l-frame">L 型半框 (顶刊常用)</option>
-              <option value="box">全封闭四边方框</option>
-            </select>
-          </label>
-          <label class="plot-field">
-            <span>图例位置</span>
-            <select id="plotLegendPosSelect">
-              <option value="top">顶部居中</option>
-              <option value="right">右侧</option>
-              <option value="inside">图内右上</option>
-              <option value="none">隐藏图例</option>
-            </select>
-          </label>
-          <label class="plot-field">
-            <span>图表字体 (Font)</span>
-            <select id="plotFontFamilySelect">
-              <option value="Arial, Helvetica, 'Microsoft YaHei', sans-serif">Arial / 无衬线 (Nature/Science)</option>
-              <option value="'Times New Roman', 'Songti SC', 'SimSun', serif">Times New Roman / 衬线 (IEEE)</option>
-              <option value="Calibri, 'Segoe UI', 'Microsoft YaHei', sans-serif">Calibri / 现代无衬线</option>
-              <option value="'Microsoft YaHei', 'PingFang SC', 'SimHei', sans-serif">微软雅黑 / 思源黑体</option>
-              <option value="ui-monospace, Consolas, 'Courier New', monospace">Consolas / 等宽字体</option>
-            </select>
-          </label>
-          <label class="plot-field">
-            <span>字号 (标题 / 轴题 / 刻度)</span>
-            <div class="inline-pair" style="grid-template-columns: 1fr 1fr 1fr;">
-              <input id="plotTitleSizeInput" type="number" min="10" max="26" value="15" title="标题字号" />
-              <input id="plotAxisSizeInput" type="number" min="8" max="22" value="12" title="坐标轴标题字号" />
-              <input id="plotTickSizeInput" type="number" min="7" max="18" value="10.5" step="0.5" title="刻度字号" />
+      <!-- Tab 2: 坐标轴、刻度、标题、范围与 LaTeX 公式 -->
+      <div class="sidebar-panel hidden" data-spanel="axes">
+        <div class="plotter-card">
+          <div class="plotter-card-header">
+            <h3>标题、坐标轴范围与刻度</h3>
+            <button id="plotResetRangesBtn" class="btn-xs" type="button" title="清空 X/Y/右Y 手动范围，恢复自动计算">重置范围</button>
+          </div>
+          <div class="plot-form-grid">
+            <label class="plot-field plot-span-2">
+              <span>图表主标题 (Title)</span>
+              <input id="plotTitleInput" type="text" placeholder="输入图表标题..." />
+            </label>
+            <label class="plot-field">
+              <span>X 轴标题</span>
+              <input id="plotXLabelInput" type="text" placeholder="X 轴名称" />
+            </label>
+            <label class="plot-field">
+              <span>左 Y 轴标题</span>
+              <input id="plotYLabelInput" type="text" placeholder="Y 轴名称" />
+            </label>
+            <label class="plot-field">
+              <span>X 轴范围 Min</span>
+              <input id="plotXMinInput" type="number" step="any" placeholder="自动 (数值或序号1)" />
+            </label>
+            <label class="plot-field">
+              <span>X 轴范围 Max</span>
+              <input id="plotXMaxInput" type="number" step="any" placeholder="自动 (数值或序号N)" />
+            </label>
+            <label class="plot-field">
+              <span>左 Y / 色阶范围 Min</span>
+              <input id="plotYMinInput" type="number" step="any" placeholder="自动" />
+            </label>
+            <label class="plot-field">
+              <span>左 Y / 色阶范围 Max</span>
+              <input id="plotYMaxInput" type="number" step="any" placeholder="自动" />
+            </label>
+            <label class="plot-field">
+              <span>X 轴期望刻度数</span>
+              <input id="plotXTicksInput" type="number" min="2" max="15" value="6" />
+            </label>
+            <label class="plot-field">
+              <span>左 Y 轴期望刻度数</span>
+              <input id="plotYTicksInput" type="number" min="2" max="15" value="5" />
+            </label>
+          </div>
+
+          <div id="plotDualYConfigWrap" class="dual-y-config hidden">
+            <div class="dual-y-title">右 Y 轴 (Secondary Y-Axis) 设置</div>
+            <div class="plot-form-grid">
+              <label class="plot-field">
+                <span>右 Y 轴标题</span>
+                <input id="plotY2LabelInput" type="text" placeholder="右 Y 轴名称" />
+              </label>
+              <label class="plot-field">
+                <span>右 Y 轴期望刻度数</span>
+                <input id="plotY2TicksInput" type="number" min="2" max="15" value="5" />
+              </label>
+              <label class="plot-field">
+                <span>右 Y 轴范围 Min</span>
+                <input id="plotY2MinInput" type="number" step="any" placeholder="自动" />
+              </label>
+              <label class="plot-field">
+                <span>右 Y 轴范围 Max</span>
+                <input id="plotY2MaxInput" type="number" step="any" placeholder="自动" />
+              </label>
             </div>
-          </label>
-          <label class="plot-field plot-span-2">
-            <span>数据标签字号 / 小数精度</span>
-            <div class="inline-pair">
-              <input id="plotLabelSizeInput" type="number" min="7" max="18" value="10" title="数据标签字号" />
-              <select id="plotDecimalsSelect" title="小数位数">
-                <option value="0">0 位小数</option>
-                <option value="1">1 位小数</option>
-                <option value="2" selected>2 位小数</option>
-                <option value="3">3 位小数</option>
+          </div>
+
+          <div class="plot-form-grid">
+            <label class="plot-field plot-span-2">
+              <span>自定义 X 轴刻度标签 (逗号分隔，留空用原数据)</span>
+              <input id="plotXTickLabelsInput" type="text" placeholder="例如: Ctrl, Treat A, Treat B" />
+            </label>
+            <label class="plot-field">
+              <span>X 刻度旋转</span>
+              <select id="plotXTickAngleSelect">
+                <option value="0">0° (水平)</option>
+                <option value="30">30°</option>
+                <option value="45">45°</option>
               </select>
-            </div>
-          </label>
-        </div>
+            </label>
+            <label class="plot-field">
+              <span>刻度朝向</span>
+              <select id="plotTickDirSelect">
+                <option value="in">向内 (Nature/Origin)</option>
+                <option value="out">向外 (经典)</option>
+              </select>
+            </label>
+            <label class="plot-field plot-span-2">
+              <span>数据标签字号 / 小数精度</span>
+              <div class="inline-pair">
+                <input id="plotLabelSizeInput" type="number" min="7" max="18" value="10" title="数据标签字号" />
+                <select id="plotDecimalsSelect" title="小数位数">
+                  <option value="0">0 位小数</option>
+                  <option value="1">1 位小数</option>
+                  <option value="2" selected>2 位小数</option>
+                  <option value="3">3 位小数</option>
+                </select>
+              </div>
+            </label>
+          </div>
 
-        <div class="latex-hint-bar">
-          <span>LaTeX 快捷插入:</span>
-          <button class="latex-chip" data-latex-insert="$R^2$" type="button">$R^2$</button>
-          <button class="latex-chip" data-latex-insert="$\Delta T\ (^\circ\text{C})$" type="button">ΔT (°C)</button>
-          <button class="latex-chip" data-latex-insert="$\mu\text{g/mL}$" type="button">μg/mL</button>
-          <button class="latex-chip" data-latex-insert="$\alpha + \beta_1$" type="button">α+β₁</button>
-          <button class="latex-chip" data-latex-insert="$\text{CO}_2$" type="button">CO₂</button>
-        </div>
+          <div class="latex-hint-bar">
+            <span>LaTeX 快捷插入:</span>
+            <button class="latex-chip" data-latex-insert="$R^2$" type="button">$R^2$</button>
+            <button class="latex-chip" data-latex-insert="$\Delta T\ (^\circ\text{C})$" type="button">ΔT (°C)</button>
+            <button class="latex-chip" data-latex-insert="$\mu\text{g/mL}$" type="button">μg/mL</button>
+            <button class="latex-chip" data-latex-insert="$\alpha + \beta_1$" type="button">α+β₁</button>
+            <button class="latex-chip" data-latex-insert="$\text{CO}_2$" type="button">CO₂</button>
+          </div>
 
-        <div class="plot-check-row">
-          <label class="toggle-chip toggle-chip-sm">
-            <input id="plotLatexCheck" type="checkbox" checked />
-            <span>启用 LaTeX 公式 ($...$)</span>
-          </label>
-          <label class="toggle-chip toggle-chip-sm">
-            <input id="plotDataLabelsCheck" type="checkbox" />
-            <span>显示数据标签</span>
-          </label>
-          <label class="toggle-chip toggle-chip-sm">
-            <input id="plotGridCheck" type="checkbox" checked />
-            <span>显示辅助网格</span>
-          </label>
-          <label class="toggle-chip toggle-chip-sm">
-            <input id="plotDarkBgCheck" type="checkbox" />
-            <span>深色汇报背景</span>
-          </label>
+          <div class="plot-check-row">
+            <label class="toggle-chip toggle-chip-sm">
+              <input id="plotLatexCheck" type="checkbox" checked />
+              <span>启用 LaTeX 公式 ($...$)</span>
+            </label>
+            <label class="toggle-chip toggle-chip-sm">
+              <input id="plotDataLabelsCheck" type="checkbox" />
+              <span>显示数据标签</span>
+            </label>
+          </div>
         </div>
       </div>
-    </div>
+
+      <!-- Tab 3: 科研配色、字体与版式外观 -->
+      <div class="sidebar-panel hidden" data-spanel="style">
+        <div class="plotter-card">
+          <div class="plotter-card-header">
+            <h3>科研配色方案</h3>
+            <div class="sample-btns">
+              <button id="plotAutoPaletteBtn" class="btn btn-primary btn-xs-accent" type="button">✨ 自动匹配科研配色</button>
+              <button id="plotReversePaletteBtn" class="btn-xs" type="button">⇄ 反转</button>
+            </div>
+          </div>
+          <div class="plot-field">
+            <select id="plotPaletteSelect"></select>
+          </div>
+          <div id="plotPaletteStrip" class="plot-palette-strip"></div>
+        </div>
+
+        <div class="plotter-card">
+          <div class="plotter-card-header">
+            <h3>字体、字号与版式风格</h3>
+          </div>
+          <div class="plot-form-grid">
+            <label class="plot-field plot-span-2">
+              <span>图表字体 (Font)</span>
+              <select id="plotFontFamilySelect">
+                <option value="Arial, Helvetica, 'Microsoft YaHei', sans-serif">Arial / 无衬线 (Nature/Science)</option>
+                <option value="'Times New Roman', 'Songti SC', 'SimSun', serif">Times New Roman / 衬线 (IEEE)</option>
+                <option value="Calibri, 'Segoe UI', 'Microsoft YaHei', sans-serif">Calibri / 现代无衬线</option>
+                <option value="'Microsoft YaHei', 'PingFang SC', 'SimHei', sans-serif">微软雅黑 / 思源黑体</option>
+                <option value="ui-monospace, Consolas, 'Courier New', monospace">Consolas / 等宽字体</option>
+              </select>
+            </label>
+            <label class="plot-field plot-span-2">
+              <span>字号 (标题 / 轴题 / 刻度)</span>
+              <div class="inline-pair" style="grid-template-columns: 1fr 1fr 1fr;">
+                <input id="plotTitleSizeInput" type="number" min="10" max="26" value="15" title="标题字号" />
+                <input id="plotAxisSizeInput" type="number" min="8" max="22" value="12" title="坐标轴标题字号" />
+                <input id="plotTickSizeInput" type="number" min="7" max="18" value="10.5" step="0.5" title="刻度字号" />
+              </div>
+            </label>
+            <label class="plot-field">
+              <span>坐标轴框线</span>
+              <select id="plotFrameStyleSelect">
+                <option value="l-frame">L 型半框 (顶刊常用)</option>
+                <option value="box">全封闭四边方框</option>
+              </select>
+            </label>
+            <label class="plot-field">
+              <span>图例位置</span>
+              <select id="plotLegendPosSelect">
+                <option value="top">顶部居中</option>
+                <option value="right">右侧</option>
+                <option value="inside">图内右上</option>
+                <option value="none">隐藏图例</option>
+              </select>
+            </label>
+          </div>
+          <div class="plot-check-row">
+            <label class="toggle-chip toggle-chip-sm">
+              <input id="plotGridCheck" type="checkbox" checked />
+              <span>显示辅助网格</span>
+            </label>
+            <label class="toggle-chip toggle-chip-sm">
+              <input id="plotDarkBgCheck" type="checkbox" />
+              <span>深色汇报背景</span>
+            </label>
+          </div>
+        </div>
+      </div>
+    </aside>
 
     <!-- 右侧画布 + 多格式下载 + 代码导出 -->
     <div class="plotter-main">

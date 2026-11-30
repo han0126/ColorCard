@@ -1725,6 +1725,22 @@
       window.PlotExporter.triggerBlobDownload(blob, `${baseName}.${ext}`);
       deps.showToast(`已导出脚本 ${baseName}.${ext}`);
     });
+
+    // Sidebar 3-tab switching
+    const sidebarTabs = document.getElementById('plotterSidebarTabs');
+    if (sidebarTabs) {
+      sidebarTabs.addEventListener('click', e => {
+        const btn = e.target.closest('.sidebar-tab');
+        if (!btn) return;
+        const target = btn.dataset.stab;
+        sidebarTabs.querySelectorAll('.sidebar-tab').forEach(b => b.classList.toggle('active', b === btn));
+        document.querySelectorAll('.sidebar-panel').forEach(panel => {
+          panel.classList.toggle('hidden', panel.dataset.spanel !== target);
+        });
+        const sidebarEl = sidebarTabs.closest('.plotter-sidebar');
+        if (sidebarEl) sidebarEl.scrollTop = 0;
+      });
+    }
   }
 
   function init(injectedDeps) {
