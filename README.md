@@ -56,6 +56,7 @@ ColorCard/
 ├── .gitignore                  # Git 忽略规则（含本地备份 colorcard-backup*.json）
 ├── .prettierrc                 # 代码格式化配置
 ├── assets/
+│   ├── favicon.svg             # 浏览器标签页 ColorCard Logo 图标
 │   └── css/
 │       └── styles.css          # 全局与工作台样式表
 └── src/
